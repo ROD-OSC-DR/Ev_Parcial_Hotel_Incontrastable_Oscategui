@@ -12,6 +12,12 @@ public interface IHotelCatalog
 
     Producto? ObtenerProducto(int id);
 
+    Producto CrearProducto(Producto producto);
+
+    Producto? ActualizarProducto(int id, Producto producto);
+
+    bool EliminarProducto(int id, out bool tieneReservas);
+
     ResultadoPaginado<Producto> BuscarProductos(
         string? q,
         int? categoriaId,
@@ -21,4 +27,14 @@ public interface IHotelCatalog
         string? orden,
         int pagina,
         int tamanoPagina);
+
+    IReadOnlyList<Reserva> ObtenerReservas();
+
+    Reserva? ObtenerReserva(int id);
+
+    Reserva? CrearReserva(ReservaRequest solicitud, out string? error);
+
+    Reserva? ActualizarReserva(int id, ReservaRequest solicitud, out string? error);
+
+    bool EliminarReserva(int id);
 }

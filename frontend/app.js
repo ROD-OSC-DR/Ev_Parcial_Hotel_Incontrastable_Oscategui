@@ -81,11 +81,16 @@ function safeImageUrl(value) {
   return "./assets/room-placeholder.svg";
 }
 
-async function requestJson(path) {
+async function requestJson(path, options = {}) {
   let response;
   try {
     response = await fetch(`${apiBaseUrl}${path}`, {
-      headers: { Accept: "application/json" }
+      ...options,
+      headers: {
+        Accept: "application/json",
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...options.headers
+      }
     });
   } catch (error) {
     if (error instanceof TypeError) {
@@ -93,6 +98,8 @@ async function requestJson(path) {
     }
     throw error;
   }
+
+  if (response.status === 204) return null;
 
   let body;
   try {
@@ -105,7 +112,8 @@ async function requestJson(path) {
   }
 
   if (!response.ok) {
-    throw new Error(body?.detail || body?.error || `La solicitud falló (HTTP ${response.status}).`);
+    const validationErrors = body?.errors ? Object.values(body.errors).flat().join(" ") : "";
+    throw new Error(body?.detail || body?.error || validationErrors || `La solicitud falló (HTTP ${response.status}).`);
   }
 
   return body;
@@ -552,7 +560,7 @@ function updateBookingEstimate() {
     : "Elige una fecha de salida posterior a la llegada.";
 }
 
-function submitBooking(event) {
+async function submitBooking(event) {
   event.preventDefault();
   elements.bookingError.classList.add("d-none");
   const checkIn = elements.checkIn.value;
@@ -580,28 +588,45 @@ function submitBooking(event) {
     return;
   }
 
-  const nights = getStayNights(checkIn, checkOut);
-  const nightlyTotal = rooms.reduce((total, { product }) => total + getRoomPrice(product).price, 0);
-  const reservationCode = `HI-DEMO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
   const arrivalLabel = new Intl.DateTimeFormat("es-PE", { dateStyle: "medium" }).format(new Date(`${checkIn}T12:00:00`));
   const departureLabel = new Intl.DateTimeFormat("es-PE", { dateStyle: "medium" }).format(new Date(`${checkOut}T12:00:00`));
   const roomNames = rooms.map(({ product }) => product.nombre).join(", ");
 
-  elements.bookingForm.classList.add("d-none");
-  elements.bookingConfirmation.innerHTML = `
-    <span class="confirmation-icon" aria-hidden="true">✓</span>
-    <p class="eyebrow">SIMULACIÓN COMPLETADA</p>
-    <h3>¡Gracias, ${escapeHtml(name)}!</h3>
-    <p>Tu solicitud de demostración para <strong>${escapeHtml(roomNames)}</strong> está lista.</p>
-    <div class="confirmation-details"><span>Fechas</span><strong>${escapeHtml(arrivalLabel)} — ${escapeHtml(departureLabel)}</strong><span>Huéspedes</span><strong>${guests}</strong><span>Estimado</span><strong>${formatPrice(nightlyTotal * nights)}</strong></div>
-    <p class="confirmation-code">Código de demostración <strong>${reservationCode}</strong></p>
-    <p class="confirmation-note">Esta referencia no corresponde a una reserva real. No se guardaron tus datos ni se efectuó un pago.</p>
-    <button class="btn btn-primary-brand w-100" type="button" data-close-booking>Entendido</button>`;
-  elements.bookingConfirmation.classList.remove("d-none");
-  state.cart.clear();
-  persistCart();
-  renderCart();
-  renderProducts();
+  const submitButton = elements.bookingForm.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    const reservation = await requestJson("/api/reservas", {
+      method: "POST",
+      body: JSON.stringify({
+        nombreContacto: name,
+        correo: email,
+        productosIds: rooms.map(({ product }) => product.id),
+        fechaEntrada: checkIn,
+        fechaSalida: checkOut,
+        huespedes: guests
+      })
+    });
+
+    elements.bookingForm.classList.add("d-none");
+    elements.bookingConfirmation.innerHTML = `
+      <span class="confirmation-icon" aria-hidden="true">✓</span>
+      <p class="eyebrow">SOLICITUD REGISTRADA</p>
+      <h3>¡Gracias, ${escapeHtml(name)}!</h3>
+      <p>Registramos tu solicitud para <strong>${escapeHtml(roomNames)}</strong>.</p>
+      <div class="confirmation-details"><span>Fechas</span><strong>${escapeHtml(arrivalLabel)} — ${escapeHtml(departureLabel)}</strong><span>Huéspedes</span><strong>${guests}</strong><span>Estimado</span><strong>${formatPrice(reservation.totalEstimado)}</strong></div>
+      <p class="confirmation-code">Código de solicitud <strong>${escapeHtml(reservation.codigo)}</strong></p>
+      <p class="confirmation-note">Solicitud de demostración guardada temporalmente. No confirma disponibilidad ni procesa pagos; los datos se borrarán si la API se reinicia.</p>
+      <button class="btn btn-primary-brand w-100" type="button" data-close-booking>Entendido</button>`;
+    elements.bookingConfirmation.classList.remove("d-none");
+    state.cart.clear();
+    persistCart();
+    renderCart();
+    renderProducts();
+  } catch (error) {
+    showBookingError(error.message);
+  } finally {
+    submitButton.disabled = false;
+  }
 }
 
 function showBookingError(message) {

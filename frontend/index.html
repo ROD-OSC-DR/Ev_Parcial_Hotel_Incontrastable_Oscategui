@@ -139,7 +139,7 @@
       <div class="cart-content" id="cart-content" aria-live="polite"></div>
       <div class="cart-summary d-none" id="cart-summary">
         <div class="cart-estimate"><span>Estimado por noche</span><strong id="cart-total">S/ 0</strong></div>
-        <p>El total final se calculará al ingresar las fechas. Esta simulación no procesa pagos.</p>
+        <p>El total final se calculará al ingresar las fechas. No se procesarán pagos.</p>
         <button class="btn btn-primary-brand w-100" type="button" id="start-booking">Continuar con la reserva <span aria-hidden="true">↗</span></button>
       </div>
     </aside>
@@ -149,7 +149,7 @@
       <div class="booking-heading">
         <p class="eyebrow">ÚLTIMO PASO · DEMOSTRACIÓN</p>
         <h2 id="booking-title">Prepara tu <em>estadía.</em></h2>
-        <p>Completa estos datos para ver una confirmación simulada. No se procesará un pago ni se guardará una reserva.</p>
+        <p>Registra una solicitud de demostración. No confirma disponibilidad ni procesa pagos; los datos se guardan temporalmente en memoria.</p>
       </div>
       <form id="booking-form" novalidate>
         <div class="booking-dates">
@@ -163,7 +163,7 @@
         <label class="form-label" for="guest-email">Correo electrónico<input class="form-control" id="guest-email" name="email" type="email" autocomplete="email" required maxlength="120"></label>
         <p class="booking-cost" id="booking-cost"></p>
         <p class="form-message d-none" id="booking-error" role="alert"></p>
-        <button class="btn btn-primary-brand w-100" type="submit">Simular mi reserva <span aria-hidden="true">↗</span></button>
+        <button class="btn btn-primary-brand w-100" type="submit">Registrar solicitud <span aria-hidden="true">↗</span></button>
       </form>
       <div class="booking-confirmation d-none" id="booking-confirmation" role="status" aria-live="polite"></div>
     </dialog>

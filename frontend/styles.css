@@ -252,6 +252,21 @@ h1 em, h2 em { color: var(--sage); font-weight: 500; }
 .page-hero-dark .page-hero-inner > p:not(.eyebrow) { color: #d1d7cd; }
 .page-back-link { display: inline-block; margin-top: 8px; color: #e4c9a6; font-size: 10px; font-weight: 700; text-decoration: none; }
 .page-back-link:hover { color: white; }
+.admin-section { background: #fffefa; }
+.admin-panel { margin-bottom: 48px; border: 1px solid var(--line); padding: clamp(18px, 3vw, 34px); background: var(--paper); }
+.admin-form { margin: 0 0 28px; border-bottom: 1px solid var(--line); padding-bottom: 28px; }
+.admin-form .form-label { color: #646f65; font-size: 11px; font-weight: 600; }
+.admin-form .form-control, .admin-form .form-select { border-color: var(--line); border-radius: 2px; background-color: #fffefa; color: var(--ink); font-size: 12px; }
+.admin-form .form-control:focus, .admin-form .form-select:focus { border-color: var(--sage); box-shadow: 0 0 0 .15rem rgba(130,145,122,.15); }
+.admin-form select[multiple] { min-height: 76px; }
+.admin-form small { color: var(--muted); font-size: 9px; }
+.admin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-form > .admin-actions { margin-top: 16px; }
+.admin-table { min-width: 760px; margin-bottom: 0; color: var(--ink); font-size: 11px; vertical-align: middle; }
+.admin-table th { color: var(--muted); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+.admin-table td small { display: block; max-width: 240px; overflow-wrap: anywhere; color: var(--muted); font-size: 9px; }
+.admin-empty { margin: 18px 0 0; color: var(--muted); font-size: 12px; }
+.admin-panel .section-heading { margin-bottom: 25px; }
 .home-explore { background: #fffefa; }
 .explore-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .explore-card { display: flex; min-height: 230px; flex-direction: column; justify-content: flex-end; gap: 10px; border: 1px solid var(--line); padding: 25px; background: #edede4; color: var(--ink); text-decoration: none; transition: transform .2s, box-shadow .2s; }

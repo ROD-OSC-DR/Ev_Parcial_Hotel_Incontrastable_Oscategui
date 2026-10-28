@@ -1,4 +1,5 @@
 using HotelIncontrastable.Api.Services;
+using HotelIncontrastable.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HotelIncontrastable.Api.Controllers;
@@ -51,4 +52,79 @@ public sealed class ProductosController(IHotelCatalog catalogo) : ControllerBase
             ? NotFound(new { error = $"No se encontró la habitación con identificador {id}." })
             : Ok(producto);
     }
+
+    [HttpPost]
+    public IActionResult Crear([FromBody] HabitacionRequest solicitud)
+    {
+        if (!catalogo.ObtenerCategorias().Any(categoria => categoria.Id == solicitud.CategoriaId))
+        {
+            return BadRequest(new { error = "La categoría seleccionada no existe." });
+        }
+
+        if (solicitud.Caracteristicas.Any(string.IsNullOrWhiteSpace))
+        {
+            return BadRequest(new { error = "Las características no pueden estar vacías." });
+        }
+
+        var producto = catalogo.CrearProducto(CrearProducto(solicitud));
+        return CreatedAtAction(nameof(Obtener), new { id = producto.Id }, producto);
+    }
+
+    [HttpPut("{id:int}")]
+    public IActionResult Actualizar(int id, [FromBody] HabitacionRequest solicitud)
+    {
+        if (id < 1)
+        {
+            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
+        }
+
+        if (!catalogo.ObtenerCategorias().Any(categoria => categoria.Id == solicitud.CategoriaId))
+        {
+            return BadRequest(new { error = "La categoría seleccionada no existe." });
+        }
+
+        if (solicitud.Caracteristicas.Any(string.IsNullOrWhiteSpace))
+        {
+            return BadRequest(new { error = "Las características no pueden estar vacías." });
+        }
+
+        var producto = catalogo.ActualizarProducto(id, CrearProducto(solicitud));
+        return producto is null
+            ? NotFound(new { error = $"No se encontró la habitación con identificador {id}." })
+            : Ok(producto);
+    }
+
+    [HttpDelete("{id:int}")]
+    public IActionResult Eliminar(int id)
+    {
+        if (id < 1)
+        {
+            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
+        }
+
+        if (!catalogo.EliminarProducto(id, out var tieneReservas))
+        {
+            if (tieneReservas)
+            {
+                return Conflict(new { error = "No se puede eliminar la habitación porque está asociada a una o más reservas." });
+            }
+
+            return NotFound(new { error = $"No se encontró la habitación con identificador {id}." });
+        }
+
+        return NoContent();
+    }
+
+    private static Producto CrearProducto(HabitacionRequest solicitud) => new(
+        0,
+        solicitud.Nombre.Trim(),
+        solicitud.Descripcion.Trim(),
+        solicitud.PrecioPorNoche,
+        solicitud.Capacidad,
+        solicitud.MetrosCuadrados,
+        solicitud.TipoCama.Trim(),
+        solicitud.CategoriaId,
+        solicitud.Caracteristicas.Select(caracteristica => caracteristica.Trim()).ToArray(),
+        solicitud.ImagenUrl.Trim(),
+        solicitud.Destacado);
 }

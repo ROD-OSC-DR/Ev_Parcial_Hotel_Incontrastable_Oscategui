@@ -22,7 +22,7 @@ app.UseCors("Frontend");
 app.MapGet("/", () => Results.Ok(new
 {
     nombre = "Hotel Incontrastable — API de demostración",
-    documentacion = "Consulta los endpoints /api/productos, /api/categorias, /api/servicios y /api/promociones.",
+    documentacion = "Consulta los endpoints /api/productos, /api/reservas, /api/categorias, /api/servicios y /api/promociones.",
     salud = "/api/salud"
 }));
 app.MapControllers();

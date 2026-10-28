@@ -4,15 +4,10 @@ namespace HotelIncontrastable.Api.Services;
 
 public sealed class HotelCatalog : IHotelCatalog
 {
-    private static readonly IReadOnlyList<Categoria> Categorias =
-    [
-        new(1, "Clásicas", "Comodidad esencial para una escapada tranquila."),
-        new(2, "Superiores", "Más espacio y detalles para descansar mejor."),
-        new(3, "Suites", "Ambientes amplios con una experiencia especial."),
-        new(4, "Familiares", "Espacio pensado para viajar y compartir.")
-    ];
-
-    private static readonly IReadOnlyList<Producto> Productos =
+    private readonly object _sync = new();
+    private int _nextProductoId = 9;
+    private int _nextReservaId = 1;
+    private readonly List<Producto> _productos =
     [
         new(1, "Habitación Andina", "Un refugio acogedor con detalles inspirados en la sierra central.", 149m, 2, 24, "1 cama doble", 1,
             ["Wi-Fi", "Baño privado", "Escritorio"], "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1200&q=85", true),
@@ -30,6 +25,15 @@ public sealed class HotelCatalog : IHotelCatalog
             ["Wi-Fi", "Baño privado", "Escritorio"], "https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&w=1200&q=85", false),
         new(8, "Doble Huanca", "Un espacio cálido con comodidades para recargar energías.", 199m, 2, 30, "2 camas individuales", 2,
             ["Wi-Fi", "Baño privado", "Desayuno incluido"], "https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&w=1200&q=85", false)
+    ];
+    private readonly List<Reserva> _reservas = [];
+
+    private static readonly IReadOnlyList<Categoria> Categorias =
+    [
+        new(1, "Clásicas", "Comodidad esencial para una escapada tranquila."),
+        new(2, "Superiores", "Más espacio y detalles para descansar mejor."),
+        new(3, "Suites", "Ambientes amplios con una experiencia especial."),
+        new(4, "Familiares", "Espacio pensado para viajar y compartir.")
     ];
 
     private static readonly IReadOnlyList<ServicioHotel> Servicios =
@@ -64,7 +68,60 @@ public sealed class HotelCatalog : IHotelCatalog
         return activas.ToArray();
     }
 
-    public Producto? ObtenerProducto(int id) => Productos.FirstOrDefault(producto => producto.Id == id);
+    public Producto? ObtenerProducto(int id)
+    {
+        lock (_sync)
+        {
+            return _productos.FirstOrDefault(producto => producto.Id == id);
+        }
+    }
+
+    public Producto CrearProducto(Producto producto)
+    {
+        lock (_sync)
+        {
+            var nuevo = producto with { Id = _nextProductoId++ };
+            _productos.Add(nuevo);
+            return nuevo;
+        }
+    }
+
+    public Producto? ActualizarProducto(int id, Producto producto)
+    {
+        lock (_sync)
+        {
+            var indice = _productos.FindIndex(item => item.Id == id);
+            if (indice < 0)
+            {
+                return null;
+            }
+
+            var actualizado = producto with { Id = id };
+            _productos[indice] = actualizado;
+            return actualizado;
+        }
+    }
+
+    public bool EliminarProducto(int id, out bool tieneReservas)
+    {
+        lock (_sync)
+        {
+            tieneReservas = _reservas.Any(reserva => reserva.ProductosIds.Contains(id));
+            if (tieneReservas)
+            {
+                return false;
+            }
+
+            var producto = _productos.FirstOrDefault(item => item.Id == id);
+            if (producto is null)
+            {
+                return false;
+            }
+
+            _productos.Remove(producto);
+            return true;
+        }
+    }
 
     public ResultadoPaginado<Producto> BuscarProductos(
         string? q,
@@ -76,7 +133,13 @@ public sealed class HotelCatalog : IHotelCatalog
         int pagina,
         int tamanoPagina)
     {
-        IEnumerable<Producto> consulta = Productos;
+        Producto[] productos;
+        lock (_sync)
+        {
+            productos = _productos.ToArray();
+        }
+
+        IEnumerable<Producto> consulta = productos;
 
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -121,5 +184,130 @@ public sealed class HotelCatalog : IHotelCatalog
         var totalPaginas = (int)Math.Ceiling(lista.Length / (double)tamanoPagina);
 
         return new ResultadoPaginado<Producto>(items, lista.Length, pagina, tamanoPagina, totalPaginas);
+    }
+
+    public IReadOnlyList<Reserva> ObtenerReservas()
+    {
+        lock (_sync)
+        {
+            return _reservas.OrderByDescending(reserva => reserva.CreadaUtc).ToArray();
+        }
+    }
+
+    public Reserva? ObtenerReserva(int id)
+    {
+        lock (_sync)
+        {
+            return _reservas.FirstOrDefault(reserva => reserva.Id == id);
+        }
+    }
+
+    public Reserva? CrearReserva(ReservaRequest solicitud, out string? error)
+    {
+        lock (_sync)
+        {
+            var validacion = ValidarReserva(solicitud);
+            if (validacion is not null)
+            {
+                error = validacion;
+                return null;
+            }
+
+            var id = _nextReservaId++;
+            var reserva = CrearReservaDesdeSolicitud(id, solicitud);
+            _reservas.Add(reserva);
+            error = null;
+            return reserva;
+        }
+    }
+
+    public Reserva? ActualizarReserva(int id, ReservaRequest solicitud, out string? error)
+    {
+        lock (_sync)
+        {
+            var indice = _reservas.FindIndex(reserva => reserva.Id == id);
+            if (indice < 0)
+            {
+                error = null;
+                return null;
+            }
+
+            var validacion = ValidarReserva(solicitud);
+            if (validacion is not null)
+            {
+                error = validacion;
+                return null;
+            }
+
+            var reserva = CrearReservaDesdeSolicitud(id, solicitud) with
+            {
+                Codigo = _reservas[indice].Codigo,
+                CreadaUtc = _reservas[indice].CreadaUtc
+            };
+            _reservas[indice] = reserva;
+            error = null;
+            return reserva;
+        }
+    }
+
+    public bool EliminarReserva(int id)
+    {
+        lock (_sync)
+        {
+            var reserva = _reservas.FirstOrDefault(item => item.Id == id);
+            return reserva is not null && _reservas.Remove(reserva);
+        }
+    }
+
+    private string? ValidarReserva(ReservaRequest solicitud)
+    {
+        if (solicitud.FechaSalida <= solicitud.FechaEntrada)
+        {
+            return "La fecha de salida debe ser posterior a la fecha de llegada.";
+        }
+
+        if (solicitud.ProductosIds.Length == 0 || solicitud.ProductosIds.Distinct().Count() != solicitud.ProductosIds.Length)
+        {
+            return "Selecciona al menos una habitación y no repitas identificadores.";
+        }
+
+        var productos = _productos.Where(producto => solicitud.ProductosIds.Contains(producto.Id)).ToArray();
+        if (productos.Length != solicitud.ProductosIds.Length)
+        {
+            return "Una o más habitaciones seleccionadas no existen.";
+        }
+
+        if (solicitud.Huespedes > productos.Sum(producto => producto.Capacidad))
+        {
+            return "La cantidad de huéspedes supera la capacidad de las habitaciones seleccionadas.";
+        }
+
+        return null;
+    }
+
+    private Reserva CrearReservaDesdeSolicitud(int id, ReservaRequest solicitud)
+    {
+        var productos = _productos.Where(producto => solicitud.ProductosIds.Contains(producto.Id)).ToArray();
+        var noches = solicitud.FechaSalida.DayNumber - solicitud.FechaEntrada.DayNumber;
+        var precioPorNoche = productos.Sum(producto =>
+        {
+            var descuento = ObtenerPromociones(producto.Id)
+                .Select(promocion => promocion.PorcentajeDescuento)
+                .DefaultIfEmpty(0)
+                .Max();
+            return producto.PrecioPorNoche * (1 - descuento / 100m);
+        });
+
+        return new Reserva(
+            id,
+            $"HI-DEMO-{id:D5}",
+            solicitud.NombreContacto.Trim(),
+            solicitud.Correo.Trim(),
+            solicitud.ProductosIds.ToArray(),
+            solicitud.FechaEntrada,
+            solicitud.FechaSalida,
+            solicitud.Huespedes,
+            precioPorNoche * noches,
+            DateTimeOffset.UtcNow);
     }
 }
