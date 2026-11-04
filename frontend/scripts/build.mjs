@@ -37,7 +37,6 @@ for (const page of ["index.html", "habitaciones.html", "servicios.html", "promoc
 }
 await cp(path.join(frontendDirectory, "styles.css"), path.join(outputDirectory, "styles.css"));
 await cp(path.join(frontendDirectory, "app.js"), path.join(outputDirectory, "app.js"));
-await cp(path.join(frontendDirectory, "admin.js"), path.join(outputDirectory, "admin.js"));
 await cp(path.join(frontendDirectory, "assets"), path.join(outputDirectory, "assets"), { recursive: true });
 await writeFile(
   path.join(outputDirectory, "config.js"),

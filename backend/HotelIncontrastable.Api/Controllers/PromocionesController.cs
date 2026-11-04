@@ -8,14 +8,14 @@ namespace HotelIncontrastable.Api.Controllers;
 public sealed class PromocionesController(IHotelCatalog catalogo) : ControllerBase
 {
     [HttpGet]
-    public IActionResult Listar([FromQuery] int? productoId)
+    public async Task<IActionResult> Listar([FromQuery] int? productoId)
     {
         if (productoId is < 1)
         {
             return BadRequest(new { error = "El identificador del producto debe ser positivo." });
         }
 
-        if (productoId is not null && catalogo.ObtenerProducto(productoId.Value) is null)
+        if (productoId is not null && await catalogo.ObtenerProductoAsync(productoId.Value) is null)
         {
             return NotFound(new { error = $"No se encontró la habitación con identificador {productoId}." });
         }

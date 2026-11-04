@@ -4,21 +4,25 @@ namespace HotelIncontrastable.Api.Services;
 
 public interface IHotelCatalog
 {
+    Task InicializarAsync();
+
+    Task VerificarConexionAsync();
+
     IReadOnlyList<Categoria> ObtenerCategorias();
 
     IReadOnlyList<ServicioHotel> ObtenerServicios();
 
     IReadOnlyList<Promocion> ObtenerPromociones(int? productoId = null);
 
-    Producto? ObtenerProducto(int id);
+    Task<Producto?> ObtenerProductoAsync(int id);
 
-    Producto CrearProducto(Producto producto);
+    Task<Producto> CrearProductoAsync(Producto producto);
 
-    Producto? ActualizarProducto(int id, Producto producto);
+    Task<Producto?> ActualizarProductoAsync(int id, Producto producto);
 
-    bool EliminarProducto(int id, out bool tieneReservas);
+    Task<(bool Eliminada, bool TieneReservas)> EliminarProductoAsync(int id);
 
-    ResultadoPaginado<Producto> BuscarProductos(
+    Task<ResultadoPaginado<Producto>> BuscarProductosAsync(
         string? q,
         int? categoriaId,
         int? huespedes,
@@ -28,13 +32,13 @@ public interface IHotelCatalog
         int pagina,
         int tamanoPagina);
 
-    IReadOnlyList<Reserva> ObtenerReservas();
+    Task<IReadOnlyList<Reserva>> ObtenerReservasAsync();
 
-    Reserva? ObtenerReserva(int id);
+    Task<Reserva?> ObtenerReservaAsync(int id);
 
-    Reserva? CrearReserva(ReservaRequest solicitud, out string? error);
+    Task<(Reserva? Reserva, string? Error)> CrearReservaAsync(ReservaRequest solicitud);
 
-    Reserva? ActualizarReserva(int id, ReservaRequest solicitud, out string? error);
+    Task<(Reserva? Reserva, string? Error)> ActualizarReservaAsync(int id, ReservaRequest solicitud);
 
-    bool EliminarReserva(int id);
+    Task<bool> EliminarReservaAsync(int id);
 }

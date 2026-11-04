@@ -9,60 +9,31 @@ namespace HotelIncontrastable.Api.Controllers;
 public sealed class ReservasController(IHotelCatalog catalogo) : ControllerBase
 {
     [HttpGet]
-    public IActionResult Listar() => Ok(catalogo.ObtenerReservas());
+    public IActionResult Listar() => GestionNoDisponible();
 
     [HttpGet("{id:int}")]
-    public IActionResult Obtener(int id)
-    {
-        if (id < 1)
-        {
-            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
-        }
-
-        var reserva = catalogo.ObtenerReserva(id);
-        return reserva is null
-            ? NotFound(new { error = $"No se encontró la reserva con identificador {id}." })
-            : Ok(reserva);
-    }
+    public IActionResult Obtener(int id) => GestionNoDisponible();
 
     [HttpPost]
-    public IActionResult Crear([FromBody] ReservaRequest solicitud)
+    public async Task<IActionResult> Crear([FromBody] ReservaRequest solicitud)
     {
-        var reserva = catalogo.CrearReserva(solicitud, out var error);
-        return reserva is null
-            ? BadRequest(new { error })
-            : CreatedAtAction(nameof(Obtener), new { id = reserva.Id }, reserva);
+        var (reserva, error) = await catalogo.CrearReservaAsync(solicitud);
+        if (reserva is null)
+        {
+            return BadRequest(new { error });
+        }
+
+        return StatusCode(StatusCodes.Status201Created, reserva);
     }
 
     [HttpPut("{id:int}")]
-    public IActionResult Actualizar(int id, [FromBody] ReservaRequest solicitud)
-    {
-        if (id < 1)
-        {
-            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
-        }
-
-        var reserva = catalogo.ActualizarReserva(id, solicitud, out var error);
-        if (reserva is not null)
-        {
-            return Ok(reserva);
-        }
-
-        return error is null
-            ? NotFound(new { error = $"No se encontró la reserva con identificador {id}." })
-            : BadRequest(new { error });
-    }
+    public IActionResult Actualizar(int id, [FromBody] ReservaRequest solicitud) => GestionNoDisponible();
 
     [HttpDelete("{id:int}")]
-    public IActionResult Eliminar(int id)
-    {
-        if (id < 1)
-        {
-            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
-        }
+    public IActionResult Eliminar(int id) => GestionNoDisponible();
 
-        return catalogo.EliminarReserva(id)
-            ? NoContent()
-            : NotFound(new { error = $"No se encontró la reserva con identificador {id}." });
-    }
+    private IActionResult GestionNoDisponible() => StatusCode(StatusCodes.Status403Forbidden, new
+    {
+        error = "La consulta y gestión de reservas estará disponible cuando se implemente la autenticación de administradores."
+    });
 }

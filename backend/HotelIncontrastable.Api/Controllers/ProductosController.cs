@@ -1,5 +1,5 @@
-using HotelIncontrastable.Api.Services;
 using HotelIncontrastable.Api.Models;
+using HotelIncontrastable.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HotelIncontrastable.Api.Controllers;
@@ -9,7 +9,7 @@ namespace HotelIncontrastable.Api.Controllers;
 public sealed class ProductosController(IHotelCatalog catalogo) : ControllerBase
 {
     [HttpGet]
-    public IActionResult Listar(
+    public async Task<IActionResult> Listar(
         [FromQuery] string? q,
         [FromQuery] int? categoriaId,
         [FromQuery] int? huespedes,
@@ -36,95 +36,34 @@ public sealed class ProductosController(IHotelCatalog catalogo) : ControllerBase
             });
         }
 
-        return Ok(catalogo.BuscarProductos(q, categoriaId, huespedes, precioMin, precioMax, orden, pagina, tamanoPagina));
+        return Ok(await catalogo.BuscarProductosAsync(q, categoriaId, huespedes, precioMin, precioMax, orden, pagina, tamanoPagina));
     }
 
     [HttpGet("{id:int}")]
-    public IActionResult Obtener(int id)
+    public async Task<IActionResult> Obtener(int id)
     {
         if (id < 1)
         {
             return BadRequest(new { error = "El identificador debe ser un entero positivo." });
         }
 
-        var producto = catalogo.ObtenerProducto(id);
+        var producto = await catalogo.ObtenerProductoAsync(id);
         return producto is null
             ? NotFound(new { error = $"No se encontró la habitación con identificador {id}." })
             : Ok(producto);
     }
 
     [HttpPost]
-    public IActionResult Crear([FromBody] HabitacionRequest solicitud)
-    {
-        if (!catalogo.ObtenerCategorias().Any(categoria => categoria.Id == solicitud.CategoriaId))
-        {
-            return BadRequest(new { error = "La categoría seleccionada no existe." });
-        }
-
-        if (solicitud.Caracteristicas.Any(string.IsNullOrWhiteSpace))
-        {
-            return BadRequest(new { error = "Las características no pueden estar vacías." });
-        }
-
-        var producto = catalogo.CrearProducto(CrearProducto(solicitud));
-        return CreatedAtAction(nameof(Obtener), new { id = producto.Id }, producto);
-    }
+    public IActionResult Crear([FromBody] HabitacionRequest solicitud) => GestionNoDisponible();
 
     [HttpPut("{id:int}")]
-    public IActionResult Actualizar(int id, [FromBody] HabitacionRequest solicitud)
-    {
-        if (id < 1)
-        {
-            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
-        }
-
-        if (!catalogo.ObtenerCategorias().Any(categoria => categoria.Id == solicitud.CategoriaId))
-        {
-            return BadRequest(new { error = "La categoría seleccionada no existe." });
-        }
-
-        if (solicitud.Caracteristicas.Any(string.IsNullOrWhiteSpace))
-        {
-            return BadRequest(new { error = "Las características no pueden estar vacías." });
-        }
-
-        var producto = catalogo.ActualizarProducto(id, CrearProducto(solicitud));
-        return producto is null
-            ? NotFound(new { error = $"No se encontró la habitación con identificador {id}." })
-            : Ok(producto);
-    }
+    public IActionResult Actualizar(int id, [FromBody] HabitacionRequest solicitud) => GestionNoDisponible();
 
     [HttpDelete("{id:int}")]
-    public IActionResult Eliminar(int id)
+    public IActionResult Eliminar(int id) => GestionNoDisponible();
+
+    private IActionResult GestionNoDisponible() => StatusCode(StatusCodes.Status403Forbidden, new
     {
-        if (id < 1)
-        {
-            return BadRequest(new { error = "El identificador debe ser un entero positivo." });
-        }
-
-        if (!catalogo.EliminarProducto(id, out var tieneReservas))
-        {
-            if (tieneReservas)
-            {
-                return Conflict(new { error = "No se puede eliminar la habitación porque está asociada a una o más reservas." });
-            }
-
-            return NotFound(new { error = $"No se encontró la habitación con identificador {id}." });
-        }
-
-        return NoContent();
-    }
-
-    private static Producto CrearProducto(HabitacionRequest solicitud) => new(
-        0,
-        solicitud.Nombre.Trim(),
-        solicitud.Descripcion.Trim(),
-        solicitud.PrecioPorNoche,
-        solicitud.Capacidad,
-        solicitud.MetrosCuadrados,
-        solicitud.TipoCama.Trim(),
-        solicitud.CategoriaId,
-        solicitud.Caracteristicas.Select(caracteristica => caracteristica.Trim()).ToArray(),
-        solicitud.ImagenUrl.Trim(),
-        solicitud.Destacado);
+        error = "La gestión de habitaciones estará disponible cuando se implemente la autenticación de administradores."
+    });
 }

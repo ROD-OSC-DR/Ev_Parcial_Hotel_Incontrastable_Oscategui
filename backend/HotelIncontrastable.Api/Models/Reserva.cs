@@ -10,4 +10,5 @@ public sealed record Reserva(
     DateOnly FechaSalida,
     int Huespedes,
     decimal TotalEstimado,
-    DateTimeOffset CreadaUtc);
+    DateTimeOffset CreadaUtc,
+    IReadOnlyList<DetalleReserva> DetalleProductos);
