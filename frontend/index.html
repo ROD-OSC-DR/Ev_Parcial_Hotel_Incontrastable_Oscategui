@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f7f5ef">
     <meta name="description" content="Descubre habitaciones, servicios y promociones de Hotel Incontrastable en Huancayo.">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" href="./assets/app-icon.svg" type="image/svg+xml">
     <title>Hotel Incontrastable | Una pausa en Huancayo</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,6 +14,8 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
     <link rel="stylesheet" href="./styles.css">
     <script src="./config.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js" defer></script>
+    <script src="./pwa.js" defer></script>
     <script src="./app.js" defer></script>
   </head>
   <body>
@@ -38,6 +42,7 @@
           <button class="btn btn-cart" type="button" data-open-cart>
             <span aria-hidden="true">▱</span> Mi selección <span class="cart-count" data-cart-count>0</span>
           </button>
+          <button class="btn btn-auth" type="button" data-auth-action>Iniciar sesión</button>
         </div>
       </nav>
     </header>
@@ -149,7 +154,7 @@
       <div class="booking-heading">
         <p class="eyebrow">ÚLTIMO PASO · DEMOSTRACIÓN</p>
         <h2 id="booking-title">Prepara tu <em>estadía.</em></h2>
-        <p>Registra una solicitud de demostración. No confirma disponibilidad ni procesa pagos; los datos se guardan temporalmente en memoria.</p>
+        <p>Registra una solicitud de demostración. No confirma disponibilidad ni procesa pagos; la solicitud quedará vinculada a tu cuenta.</p>
       </div>
       <form id="booking-form" novalidate>
         <div class="booking-dates">
@@ -160,7 +165,7 @@
           <select class="form-select" id="booking-guests" name="guests" required></select>
         </label>
         <label class="form-label" for="guest-name">Nombre de contacto<input class="form-control" id="guest-name" name="name" autocomplete="name" required maxlength="80"></label>
-        <label class="form-label" for="guest-email">Correo electrónico<input class="form-control" id="guest-email" name="email" type="email" autocomplete="email" required maxlength="120"></label>
+        <label class="form-label" for="guest-email">Correo de tu cuenta<input class="form-control" id="guest-email" name="email" type="email" autocomplete="email" required maxlength="120" readonly></label>
         <p class="booking-cost" id="booking-cost"></p>
         <p class="form-message d-none" id="booking-error" role="alert"></p>
         <button class="btn btn-primary-brand w-100" type="submit">Registrar solicitud <span aria-hidden="true">↗</span></button>

@@ -7,15 +7,17 @@ namespace HotelIncontrastable.Api.Controllers;
 [Route("api/salud")]
 public sealed class SaludController(IHotelCatalog catalogo) : ControllerBase
 {
+    /// <summary>Comprueba la conexión de la API con Supabase PostgreSQL.</summary>
     [HttpGet]
-    public async Task<IActionResult> Obtener()
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> Obtener(CancellationToken cancellationToken)
     {
-        await catalogo.VerificarConexionAsync();
+        await catalogo.VerificarConexionAsync(cancellationToken);
         return Ok(new
         {
             estado = "disponible",
             servicio = "Hotel Incontrastable API",
-            almacenamiento = "Cloud Firestore"
+            almacenamiento = "Supabase PostgreSQL"
         });
     }
 }

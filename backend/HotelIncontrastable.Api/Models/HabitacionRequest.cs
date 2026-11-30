@@ -2,7 +2,8 @@ using System.ComponentModel.DataAnnotations;
 
 namespace HotelIncontrastable.Api.Models;
 
-public sealed class HabitacionRequest
+/// <summary>Datos necesarios para crear o actualizar una habitación.</summary>
+public sealed record HabitacionRequest
 {
     [Required, StringLength(100, MinimumLength = 2)]
     public string Nombre { get; init; } = "";

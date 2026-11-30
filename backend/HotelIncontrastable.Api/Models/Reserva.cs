@@ -1,5 +1,6 @@
 namespace HotelIncontrastable.Api.Models;
 
+/// <summary>Solicitud de estadía registrada por un usuario.</summary>
 public sealed record Reserva(
     int Id,
     string Codigo,

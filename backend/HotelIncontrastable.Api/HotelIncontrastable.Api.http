@@ -1,0 +1,102 @@
+@baseUrl = http://localhost:5050
+@adminAccessToken = replace-with-a-local-admin-access-token
+@customerAccessToken = replace-with-a-local-customer-access-token
+
+### Public catalog remains readable without authentication
+GET {{baseUrl}}/api/productos?pagina=1&tamanoPagina=24
+Accept: application/json
+
+### Administrator list of reservations
+GET {{baseUrl}}/api/reservas
+Authorization: Bearer {{adminAccessToken}}
+Accept: application/json
+
+### Administrator reads one reservation (replace 1 with a demo reservation ID)
+GET {{baseUrl}}/api/reservas/1
+Authorization: Bearer {{adminAccessToken}}
+Accept: application/json
+
+### Customer reads only their own reservation
+GET {{baseUrl}}/api/reservas/propias/1
+Authorization: Bearer {{customerAccessToken}}
+Accept: application/json
+
+### Administrator updates one reservation (use existing room IDs and a demo reservation ID)
+PUT {{baseUrl}}/api/reservas/1
+Authorization: Bearer {{adminAccessToken}}
+Content-Type: application/json
+
+{
+  "nombreContacto": "Huésped de demostración",
+  "correo": "demo@example.com",
+  "productosIds": [1],
+  "fechaEntrada": "2026-12-01",
+  "fechaSalida": "2026-12-03",
+  "huespedes": 2
+}
+
+### Administrator deletes one reservation; use only a disposable demo record
+DELETE {{baseUrl}}/api/reservas/99999
+Authorization: Bearer {{adminAccessToken}}
+
+### Administrator creates a room
+POST {{baseUrl}}/api/productos
+Authorization: Bearer {{adminAccessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Habitación de prueba administrativa",
+  "descripcion": "Habitación de demostración para validar el panel administrativo.",
+  "precioPorNoche": 150.00,
+  "capacidad": 2,
+  "metrosCuadrados": 24,
+  "tipoCama": "1 cama doble",
+  "categoriaId": 1,
+  "caracteristicas": ["Wi-Fi", "Baño privado"],
+  "imagenUrl": "https://images.unsplash.com/photo-1611892440504-42a792e24d32",
+  "destacado": false
+}
+
+### Administrator updates an existing room
+PUT {{baseUrl}}/api/productos/99999
+Authorization: Bearer {{adminAccessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Habitación actualizada",
+  "descripcion": "Habitación de demostración para validar el panel administrativo.",
+  "precioPorNoche": 155.00,
+  "capacidad": 2,
+  "metrosCuadrados": 24,
+  "tipoCama": "1 cama doble",
+  "categoriaId": 1,
+  "caracteristicas": ["Wi-Fi", "Baño privado"],
+  "imagenUrl": "https://images.unsplash.com/photo-1611892440504-42a792e24d32",
+  "destacado": false
+}
+
+### Administrator deletes a room; use only a disposable room without reservations
+DELETE {{baseUrl}}/api/productos/99999
+Authorization: Bearer {{adminAccessToken}}
+
+### Customer token must not grant access to reservation administration
+GET {{baseUrl}}/api/reservas
+Authorization: Bearer {{customerAccessToken}}
+Accept: application/json
+
+### No token must not grant access to room administration
+POST {{baseUrl}}/api/productos
+Content-Type: application/json
+
+{
+  "nombre": "No autorizado",
+  "descripcion": "Esta petición debe rechazarse sin token.",
+  "precioPorNoche": 100.00,
+  "capacidad": 1,
+  "metrosCuadrados": 12,
+  "tipoCama": "1 cama individual",
+  "categoriaId": 1,
+  "caracteristicas": ["Wi-Fi"],
+  "imagenUrl": "https://images.unsplash.com/photo-1611892440504-42a792e24d32",
+  "destacado": false
+}

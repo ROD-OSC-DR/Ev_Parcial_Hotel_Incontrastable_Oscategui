@@ -10,7 +10,9 @@ services:
         value: Production
       - key: ASPNETCORE_URLS
         value: http://+:8080
-      - key: FIRESTORE_PROJECT_ID
-        value: hotelincontrastablehuancayo
-      - key: FIRESTORE_DATABASE_ID
-        value: "(default)"
+      - key: SUPABASE_DB_CONNECTION_STRING
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: FRONTEND_ORIGINS
+        value: https://evparcialhotelincontrastableoscateg-six.vercel.app

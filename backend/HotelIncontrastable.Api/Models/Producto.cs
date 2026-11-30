@@ -1,5 +1,6 @@
 namespace HotelIncontrastable.Api.Models;
 
+/// <summary>Habitación publicada en el catálogo del hotel.</summary>
 public sealed record Producto(
     int Id,
     string Nombre,

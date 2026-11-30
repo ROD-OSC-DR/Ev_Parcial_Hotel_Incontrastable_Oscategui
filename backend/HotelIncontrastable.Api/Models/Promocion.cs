@@ -1,5 +1,6 @@
 namespace HotelIncontrastable.Api.Models;
 
+/// <summary>Promoción demostrativa asociada a habitaciones.</summary>
 public sealed record Promocion(
     int Id,
     string Nombre,

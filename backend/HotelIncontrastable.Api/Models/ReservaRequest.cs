@@ -2,7 +2,8 @@ using System.ComponentModel.DataAnnotations;
 
 namespace HotelIncontrastable.Api.Models;
 
-public sealed class ReservaRequest
+/// <summary>Datos necesarios para registrar o actualizar una solicitud de reserva.</summary>
+public sealed record ReservaRequest
 {
     [Required, StringLength(80, MinimumLength = 2)]
     public string NombreContacto { get; init; } = "";

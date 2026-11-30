@@ -12,8 +12,48 @@ const state = {
   details: new Map(),
   cart: new Map(),
   searchTimer: null,
-  toastTimer: null
+  toastTimer: null,
+  authSession: null,
+  authMode: "signin",
+  pendingBookingStart: false
 };
+
+document.body.insertAdjacentHTML("beforeend", `
+  <dialog class="booking-dialog auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
+    <button class="icon-button dialog-close" type="button" data-close-auth aria-label="Cerrar">×</button>
+    <div class="booking-heading">
+      <p class="eyebrow">CUENTA HOTEL INCONTRASTABLE</p>
+      <h2 id="auth-title">Inicia <em>sesión.</em></h2>
+      <p id="auth-description">Accede para continuar con tu reserva.</p>
+    </div>
+    <form id="auth-form" novalidate>
+      <label class="form-label d-none" id="auth-name-field" for="auth-name">Nombre completo
+        <input class="form-control" id="auth-name" name="name" autocomplete="name" maxlength="80">
+      </label>
+      <label class="form-label" for="auth-email">Correo electrónico
+        <input class="form-control" id="auth-email" name="email" type="email" autocomplete="email" required maxlength="120">
+      </label>
+      <label class="form-label" for="auth-password">Contraseña
+        <input class="form-control" id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="72">
+      </label>
+      <p class="form-message d-none" id="auth-message" role="status" aria-live="polite"></p>
+      <button class="btn btn-primary-brand w-100" id="auth-submit" type="submit">Iniciar sesión</button>
+      <button class="auth-mode-toggle" id="auth-mode-toggle" type="button">¿No tienes cuenta? Regístrate</button>
+    </form>
+  </dialog>
+`);
+
+const authDialog = document.querySelector("#auth-dialog");
+const authForm = document.querySelector("#auth-form");
+const authMessage = document.querySelector("#auth-message");
+const authNameField = document.querySelector("#auth-name-field");
+const authClient = typeof window.supabase?.createClient === "function" &&
+  typeof config.supabaseUrl === "string" &&
+  typeof config.supabasePublishableKey === "string" &&
+  config.supabaseUrl &&
+  config.supabasePublishableKey
+  ? window.supabase.createClient(config.supabaseUrl, config.supabasePublishableKey)
+  : null;
 
 const elements = {
   filters: document.querySelector("#filters"),
@@ -82,15 +122,28 @@ function safeImageUrl(value) {
 }
 
 async function requestJson(path, options = {}) {
+  const { requiresAuth = false, ...requestOptions } = options;
+  const headers = {
+    Accept: "application/json",
+    ...(requestOptions.body ? { "Content-Type": "application/json" } : {}),
+    ...requestOptions.headers
+  };
+  if (requiresAuth) {
+    if (!authClient) {
+      throw new Error("Falta configurar Supabase Auth en el frontend.");
+    }
+    const { data, error } = await authClient.auth.getSession();
+    if (error) throw new Error(error.message);
+    if (!data.session) throw new Error("Inicia sesión para registrar una reserva.");
+    state.authSession = data.session;
+    headers.Authorization = `Bearer ${data.session.access_token}`;
+  }
+
   let response;
   try {
     response = await fetch(`${apiBaseUrl}${path}`, {
-      ...options,
-      headers: {
-        Accept: "application/json",
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        ...options.headers
-      }
+      ...requestOptions,
+      headers
     });
   } catch (error) {
     if (error instanceof TypeError) {
@@ -117,6 +170,72 @@ async function requestJson(path, options = {}) {
   }
 
   return body;
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const isSignup = mode === "signup";
+  document.querySelector("#auth-title").innerHTML = isSignup
+    ? "Crea tu <em>cuenta.</em>"
+    : "Inicia <em>sesión.</em>";
+  document.querySelector("#auth-description").textContent = isSignup
+    ? "Regístrate para solicitar y consultar tus reservas."
+    : "Accede para continuar con tu reserva.";
+  document.querySelector("#auth-submit").textContent = isSignup ? "Crear cuenta" : "Iniciar sesión";
+  document.querySelector("#auth-mode-toggle").textContent = isSignup
+    ? "¿Ya tienes cuenta? Inicia sesión"
+    : "¿No tienes cuenta? Regístrate";
+  authNameField.classList.toggle("d-none", !isSignup);
+  authNameField.querySelector("input").required = isSignup;
+  document.querySelector("#auth-password").autocomplete = isSignup ? "new-password" : "current-password";
+  authMessage.classList.add("d-none");
+  authMessage.textContent = "";
+}
+
+function openAuthDialog(mode = "signin") {
+  setAuthMode(mode);
+  if (!authClient) {
+    authMessage.textContent = "Configura SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY en frontend/config.js para activar el acceso.";
+    authMessage.classList.remove("d-none");
+  }
+  if (!authDialog.open) authDialog.showModal();
+}
+
+function renderAuthAction() {
+  const button = document.querySelector("[data-auth-action]");
+  if (!button) return;
+  const email = state.authSession?.user?.email;
+  button.textContent = email ? "Cerrar sesión" : "Iniciar sesión";
+  button.setAttribute("aria-label", email ? `Cerrar sesión de ${email}` : "Iniciar sesión");
+  button.title = email || "";
+}
+
+function updateBookingIdentity() {
+  const user = state.authSession?.user;
+  const nameInput = document.querySelector("#guest-name");
+  const emailInput = document.querySelector("#guest-email");
+  if (nameInput && user) {
+    nameInput.value = user.user_metadata?.full_name || nameInput.value || "";
+  }
+  if (emailInput && user) {
+    emailInput.value = user.email || "";
+  }
+}
+
+async function initializeAuth() {
+  renderAuthAction();
+  if (!authClient) return;
+
+  authClient.auth.onAuthStateChange((_event, session) => {
+    state.authSession = session;
+    renderAuthAction();
+    updateBookingIdentity();
+  });
+
+  const { data, error } = await authClient.auth.getSession();
+  if (error) throw new Error(`No se pudo recuperar la sesión: ${error.message}`);
+  state.authSession = data.session;
+  renderAuthAction();
 }
 
 function getRoomOffers(productId) {
@@ -515,6 +634,13 @@ function getStayNights(checkIn, checkOut) {
 }
 
 function prepareBookingForm() {
+  if (!state.authSession) {
+    state.pendingBookingStart = true;
+    closeCart();
+    openAuthDialog("signin");
+    return;
+  }
+
   const rooms = [...state.cart.values()];
   const maxGuests = rooms.reduce((sum, { product }) => sum + product.capacidad, 0);
   elements.bookingGuests.replaceChildren();
@@ -538,6 +664,7 @@ function prepareBookingForm() {
   elements.checkIn.value = arrival;
   elements.checkOut.min = addDaysToDate(arrival, 1);
   elements.checkOut.value = addDaysToDate(arrival, 2);
+  updateBookingIdentity();
   updateBookingEstimate();
   closeCart();
   elements.bookingDialog.showModal();
@@ -575,6 +702,11 @@ async function submitBooking(event) {
     showBookingError("Añade al menos una habitación antes de simular la reserva.");
     return;
   }
+  if (!state.authSession) {
+    showBookingError("Inicia sesión antes de registrar una reserva.");
+    openAuthDialog("signin");
+    return;
+  }
   if (!checkIn || !checkOut || getStayNights(checkIn, checkOut) < 1) {
     showBookingError("La salida debe ser posterior a la fecha de llegada.");
     return;
@@ -596,6 +728,7 @@ async function submitBooking(event) {
   submitButton.disabled = true;
   try {
     const reservation = await requestJson("/api/reservas", {
+      requiresAuth: true,
       method: "POST",
       body: JSON.stringify({
         nombreContacto: name,
@@ -615,7 +748,7 @@ async function submitBooking(event) {
       <p>Registramos tu solicitud para <strong>${escapeHtml(roomNames)}</strong>.</p>
       <div class="confirmation-details"><span>Fechas</span><strong>${escapeHtml(arrivalLabel)} — ${escapeHtml(departureLabel)}</strong><span>Huéspedes</span><strong>${guests}</strong><span>Estimado</span><strong>${formatPrice(reservation.totalEstimado)}</strong></div>
       <p class="confirmation-code">Código de solicitud <strong>${escapeHtml(reservation.codigo)}</strong></p>
-      <p class="confirmation-note">Solicitud de demostración guardada temporalmente. No confirma disponibilidad ni procesa pagos; los datos se borrarán si la API se reinicia.</p>
+      <p class="confirmation-note">Solicitud de demostración guardada en la base de datos y vinculada a tu cuenta. No confirma disponibilidad ni procesa pagos.</p>
       <button class="btn btn-primary-brand w-100" type="button" data-close-booking>Entendido</button>`;
     elements.bookingConfirmation.classList.remove("d-none");
     state.cart.clear();
@@ -624,6 +757,57 @@ async function submitBooking(event) {
     renderProducts();
   } catch (error) {
     showBookingError(error.message);
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+async function submitAuth(event) {
+  event.preventDefault();
+  if (!authForm.reportValidity()) return;
+  authMessage.classList.add("d-none");
+  if (!authClient) {
+    openAuthDialog(state.authMode);
+    return;
+  }
+
+  const formData = new FormData(authForm);
+  const email = String(formData.get("email") || "").trim();
+  const password = String(formData.get("password") || "");
+  const submitButton = document.querySelector("#auth-submit");
+  submitButton.disabled = true;
+
+  try {
+    const result = state.authMode === "signup"
+      ? await authClient.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { full_name: String(formData.get("name") || "").trim() },
+          emailRedirectTo: `${window.location.origin}/habitaciones.html`
+        }
+      })
+      : await authClient.auth.signInWithPassword({ email, password });
+
+    if (result.error) throw new Error(result.error.message);
+    if (result.data.session) {
+      state.authSession = result.data.session;
+      renderAuthAction();
+      updateBookingIdentity();
+      authDialog.close();
+      if (state.pendingBookingStart) {
+        state.pendingBookingStart = false;
+        prepareBookingForm();
+      }
+      return;
+    }
+
+    state.pendingBookingStart = false;
+    authMessage.textContent = "Cuenta creada. Revisa tu correo y confirma la dirección para iniciar sesión.";
+    authMessage.classList.remove("d-none");
+  } catch (error) {
+    authMessage.textContent = error.message || "No se pudo completar el acceso.";
+    authMessage.classList.remove("d-none");
   } finally {
     submitButton.disabled = false;
   }
@@ -641,6 +825,26 @@ function clearFilters() {
 }
 
 document.addEventListener("click", async (event) => {
+  if (event.target.matches("[data-auth-action]")) {
+    if (!state.authSession) {
+      openAuthDialog("signin");
+    } else if (authClient) {
+      const { error } = await authClient.auth.signOut();
+      if (error) showToast(`No se pudo cerrar la sesión: ${error.message}`);
+      else {
+        state.authSession = null;
+        renderAuthAction();
+        showToast("Sesión cerrada.");
+      }
+    }
+    return;
+  }
+
+  if (event.target.matches("#auth-mode-toggle")) {
+    setAuthMode(state.authMode === "signin" ? "signup" : "signin");
+    return;
+  }
+
   const detailButton = event.target.closest("[data-detail]");
   if (detailButton) {
     await loadDetail(Number(detailButton.dataset.detail));
@@ -699,6 +903,7 @@ document.addEventListener("click", async (event) => {
   if (event.target.matches("#drawer-backdrop")) closeCart();
   if (event.target.closest("[data-close-detail]")) elements.detailDialog.close();
   if (event.target.closest("[data-close-booking]")) elements.bookingDialog.close();
+  if (event.target.closest("[data-close-auth]")) authDialog.close();
   if (event.target.matches("#start-booking")) prepareBookingForm();
 
   if (event.target.closest(".nav-link")) closeMobileNavigation();
@@ -747,6 +952,7 @@ filter?.addEventListener("change", () => {
 
 document.querySelector("#clear-filters")?.addEventListener("click", clearFilters);
 document.querySelector("#retry-api")?.addEventListener("click", loadProducts);
+authForm.addEventListener("submit", submitAuth);
 elements.bookingForm?.addEventListener("submit", submitBooking);
 elements.checkIn?.addEventListener("change", () => {
 if (!elements.checkIn.value) {
@@ -768,6 +974,7 @@ document.addEventListener("keydown", (event) => {
 async function startApplication() {
   restoreCart();
   renderCart();
+  await initializeAuth();
   const requests = [loadSupportingResources()];
   if (elements.roomGrid) requests.push(loadProducts());
   await Promise.all(requests);

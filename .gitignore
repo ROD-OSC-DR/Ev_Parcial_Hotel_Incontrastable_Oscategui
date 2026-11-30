@@ -6,7 +6,5 @@
 *.user
 *.service-account.json
 *serviceAccount*.json
-*firebase-adminsdk*.json
-firebase-service-account*.json
 /backend/HotelIncontrastable.Api/appsettings.*.local.json
 /EV. PARCIAL - DAW - CONSIGNA DE EVALUACIÓN.pdf

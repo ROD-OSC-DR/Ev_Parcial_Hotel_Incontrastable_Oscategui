@@ -1,16 +1,17 @@
 using System.Globalization;
 using System.Text.Json;
-using Google.Cloud.Firestore;
 using HotelIncontrastable.Api.Models;
+using Npgsql;
 
 namespace HotelIncontrastable.Api.Services;
 
-public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
+public sealed class HotelCatalog(NpgsqlDataSource dataSource) : IHotelCatalog
 {
-    private const string HabitacionesCollection = "habitaciones";
-    private const string ReservasCollection = "reservas";
-    private const string SistemaCollection = "_sistema";
-    private const string SecuenciasDocument = "secuencias";
+    private const string HabitacionColumns =
+        "id, nombre, descripcion, precio_por_noche_centavos, capacidad, metros_cuadrados, tipo_cama, categoria_id, caracteristicas, imagen_url, destacado";
+
+    private const string ReservaColumns =
+        "id, codigo, nombre_contacto, correo, productos_ids, fecha_entrada, fecha_salida, huespedes, total_estimado_centavos, creada_utc, detalle_productos";
 
     private static readonly IReadOnlyList<Producto> HabitacionesIniciales =
     [
@@ -57,34 +58,63 @@ public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
         new(3, "Viaje en familia", "Disfruta un precio especial en habitaciones para compartir.", "FAMILIA12", 12, [4, 7], true)
     ];
 
-    private CollectionReference Habitaciones => firestore.Collection(HabitacionesCollection);
-    private CollectionReference Reservas => firestore.Collection(ReservasCollection);
-    private DocumentReference Secuencias => firestore.Collection(SistemaCollection).Document(SecuenciasDocument);
-
     public async Task InicializarAsync()
     {
-        await firestore.RunTransactionAsync(async transaccion =>
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        await using var lockCommand = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtext('hotel-incontrastable-seed'));",
+            connection,
+            transaction);
+        await lockCommand.ExecuteNonQueryAsync();
+
+        await using var checkCommand = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM public.habitaciones LIMIT 1);",
+            connection,
+            transaction);
+        if (Convert.ToBoolean(await checkCommand.ExecuteScalarAsync(), CultureInfo.InvariantCulture))
         {
-            var habitacionesExistentes = await transaccion.GetSnapshotAsync(Habitaciones.Limit(1));
-            if (habitacionesExistentes.Count > 0)
-            {
-                return false;
-            }
+            await transaction.CommitAsync();
+            return;
+        }
 
-            foreach (var producto in HabitacionesIniciales)
-            {
-                transaccion.Set(Habitaciones.Document(IdDocumento(producto.Id)), CrearDocumentoHabitacion(producto, 0));
-            }
+        foreach (var producto in HabitacionesIniciales)
+        {
+            await using var insertCommand = new NpgsqlCommand(
+                """
+                INSERT INTO public.habitaciones
+                    (id, nombre, descripcion, precio_por_noche_centavos, capacidad, metros_cuadrados,
+                     tipo_cama, categoria_id, caracteristicas, imagen_url, destacado, reservas_activas)
+                VALUES
+                    (@id, @nombre, @descripcion, @precio_centavos, @capacidad, @metros_cuadrados,
+                     @tipo_cama, @categoria_id, @caracteristicas, @imagen_url, @destacado, 0);
+                """,
+                connection,
+                transaction);
+            insertCommand.Parameters.AddWithValue("id", producto.Id);
+            AddProductoParameters(insertCommand, producto);
+            await insertCommand.ExecuteNonQueryAsync();
+        }
 
-            return true;
-        });
-
-        await InicializarSecuenciasAsync();
+        await using var sequenceCommand = new NpgsqlCommand(
+            """
+            SELECT setval(
+                pg_get_serial_sequence('public.habitaciones', 'id'),
+                (SELECT MAX(id) FROM public.habitaciones),
+                true);
+            """,
+            connection,
+            transaction);
+        await sequenceCommand.ExecuteScalarAsync();
+        await transaction.CommitAsync();
     }
 
-    public async Task VerificarConexionAsync()
+    public async Task VerificarConexionAsync(CancellationToken cancellationToken = default)
     {
-        await Habitaciones.Limit(1).GetSnapshotAsync();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("SELECT 1;", connection);
+        await command.ExecuteScalarAsync(cancellationToken);
     }
 
     public IReadOnlyList<Categoria> ObtenerCategorias() => Categorias;
@@ -102,68 +132,86 @@ public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
         return activas.ToArray();
     }
 
-    public async Task<Producto?> ObtenerProductoAsync(int id)
+    public async Task<Producto?> ObtenerProductoAsync(int id, CancellationToken cancellationToken = default)
     {
-        var snapshot = await Habitaciones.Document(IdDocumento(id)).GetSnapshotAsync();
-        return snapshot.Exists ? LeerHabitacion(snapshot) : null;
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {HabitacionColumns} FROM public.habitaciones WHERE id = @id;",
+            connection);
+        command.Parameters.AddWithValue("id", id);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? LeerHabitacion(reader) : null;
     }
 
-    public async Task<Producto> CrearProductoAsync(Producto producto)
+    public async Task<Producto> CrearProductoAsync(Producto producto, CancellationToken cancellationToken = default)
     {
-        return await firestore.RunTransactionAsync(async transaccion =>
-        {
-            var secuencias = await transaccion.GetSnapshotAsync(Secuencias);
-            var id = LeerEntero(secuencias.ToDictionary(), "siguienteHabitacionId");
-            var nuevo = producto with { Id = id };
-
-            transaccion.Set(Habitaciones.Document(IdDocumento(id)), CrearDocumentoHabitacion(nuevo, 0));
-            transaccion.Set(Secuencias, CrearDocumentoSecuencias(
-                id + 1,
-                LeerEntero(secuencias.ToDictionary(), "siguienteReservaId")));
-            return nuevo;
-        });
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO public.habitaciones
+                (nombre, descripcion, precio_por_noche_centavos, capacidad, metros_cuadrados,
+                 tipo_cama, categoria_id, caracteristicas, imagen_url, destacado)
+            VALUES
+                (@nombre, @descripcion, @precio_centavos, @capacidad, @metros_cuadrados,
+                 @tipo_cama, @categoria_id, @caracteristicas, @imagen_url, @destacado)
+            RETURNING id;
+            """,
+            connection);
+        AddProductoParameters(command, producto);
+        var id = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+        return producto with { Id = id };
     }
 
-    public async Task<Producto?> ActualizarProductoAsync(int id, Producto producto)
+    public async Task<Producto?> ActualizarProductoAsync(
+        int id,
+        Producto producto,
+        CancellationToken cancellationToken = default)
     {
-        return await firestore.RunTransactionAsync(async transaccion =>
-        {
-            var referencia = Habitaciones.Document(IdDocumento(id));
-            var snapshot = await transaccion.GetSnapshotAsync(referencia);
-            if (!snapshot.Exists)
-            {
-                return null;
-            }
-
-            var datos = snapshot.ToDictionary();
-            var actualizado = producto with { Id = id };
-            transaccion.Set(referencia, CrearDocumentoHabitacion(
-                actualizado,
-                LeerEnteroOpcional(datos, "reservasActivas")));
-            return actualizado;
-        });
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            UPDATE public.habitaciones
+            SET nombre = @nombre,
+                descripcion = @descripcion,
+                precio_por_noche_centavos = @precio_centavos,
+                capacidad = @capacidad,
+                metros_cuadrados = @metros_cuadrados,
+                tipo_cama = @tipo_cama,
+                categoria_id = @categoria_id,
+                caracteristicas = @caracteristicas,
+                imagen_url = @imagen_url,
+                destacado = @destacado
+            WHERE id = @id
+            RETURNING id;
+            """,
+            connection);
+        command.Parameters.AddWithValue("id", id);
+        AddProductoParameters(command, producto);
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is null ? null : producto with { Id = id };
     }
 
-    public async Task<(bool Eliminada, bool TieneReservas)> EliminarProductoAsync(int id)
+    public async Task<(bool Eliminada, bool TieneReservas)> EliminarProductoAsync(
+        int id,
+        CancellationToken cancellationToken = default)
     {
-        return await firestore.RunTransactionAsync(async transaccion =>
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var deleteCommand = new NpgsqlCommand(
+            "DELETE FROM public.habitaciones WHERE id = @id AND reservas_activas = 0 RETURNING id;",
+            connection);
+        deleteCommand.Parameters.AddWithValue("id", id);
+        if (await deleteCommand.ExecuteScalarAsync(cancellationToken) is not null)
         {
-            var referencia = Habitaciones.Document(IdDocumento(id));
-            var snapshot = await transaccion.GetSnapshotAsync(referencia);
-            if (!snapshot.Exists)
-            {
-                return (false, false);
-            }
-
-            var tieneReservas = LeerEnteroOpcional(snapshot.ToDictionary(), "reservasActivas") > 0;
-            if (tieneReservas)
-            {
-                return (false, true);
-            }
-
-            transaccion.Delete(referencia);
             return (true, false);
-        });
+        }
+
+        await using var checkCommand = new NpgsqlCommand(
+            "SELECT reservas_activas FROM public.habitaciones WHERE id = @id;",
+            connection);
+        checkCommand.Parameters.AddWithValue("id", id);
+        var count = await checkCommand.ExecuteScalarAsync(cancellationToken);
+        return count is null ? (false, false) : (false, Convert.ToInt32(count, CultureInfo.InvariantCulture) > 0);
     }
 
     public async Task<ResultadoPaginado<Producto>> BuscarProductosAsync(
@@ -174,11 +222,21 @@ public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
         decimal? precioMax,
         string? orden,
         int pagina,
-        int tamanoPagina)
+        int tamanoPagina,
+        CancellationToken cancellationToken = default)
     {
-        var snapshot = await Habitaciones.GetSnapshotAsync();
-        IEnumerable<Producto> consulta = snapshot.Documents.Select(LeerHabitacion);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {HabitacionColumns} FROM public.habitaciones;",
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var productos = new List<Producto>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            productos.Add(LeerHabitacion(reader));
+        }
 
+        IEnumerable<Producto> consulta = productos;
         if (!string.IsNullOrWhiteSpace(q))
         {
             var termino = q.Trim();
@@ -221,210 +279,323 @@ public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
         return new ResultadoPaginado<Producto>(items, lista.Length, pagina, tamanoPagina, totalPaginas);
     }
 
-    public async Task<IReadOnlyList<Reserva>> ObtenerReservasAsync()
+    public async Task<IReadOnlyList<Reserva>> ObtenerReservasAsync(CancellationToken cancellationToken = default)
     {
-        var snapshot = await Reservas.GetSnapshotAsync();
-        return snapshot.Documents
-            .Select(LeerReserva)
-            .OrderByDescending(reserva => reserva.CreadaUtc)
-            .ToArray();
-    }
-
-    public async Task<Reserva?> ObtenerReservaAsync(int id)
-    {
-        var snapshot = await Reservas.Document(IdDocumento(id)).GetSnapshotAsync();
-        return snapshot.Exists ? LeerReserva(snapshot) : null;
-    }
-
-    public async Task<(Reserva? Reserva, string? Error)> CrearReservaAsync(ReservaRequest solicitud)
-    {
-        return await firestore.RunTransactionAsync(async transaccion =>
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {ReservaColumns} FROM public.reservas ORDER BY creada_utc DESC;",
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var reservas = new List<Reserva>();
+        while (await reader.ReadAsync(cancellationToken))
         {
-            var ids = solicitud.ProductosIds.Distinct().Order().ToArray();
-            var habitaciones = await LeerHabitacionesParaTransaccionAsync(transaccion, ids);
-            var error = ValidarReserva(solicitud, habitaciones);
-            if (error is not null)
-            {
-                return ((Reserva?)null, error);
-            }
-
-            var secuencias = await transaccion.GetSnapshotAsync(Secuencias);
-            var datosSecuencias = secuencias.ToDictionary();
-            var id = LeerEntero(datosSecuencias, "siguienteReservaId");
-            var reserva = CrearReserva(id, solicitud, habitaciones.Values);
-
-            foreach (var (productoId, (habitacion, reservasActivas)) in habitaciones)
-            {
-                transaccion.Set(
-                    Habitaciones.Document(IdDocumento(productoId)),
-                    CrearDocumentoHabitacion(habitacion, reservasActivas + 1));
-            }
-
-            transaccion.Set(Reservas.Document(IdDocumento(id)), CrearDocumentoReserva(reserva));
-            transaccion.Set(Secuencias, CrearDocumentoSecuencias(
-                LeerEntero(datosSecuencias, "siguienteHabitacionId"),
-                id + 1));
-            return (reserva, (string?)null);
-        });
-    }
-
-    public async Task<(Reserva? Reserva, string? Error)> ActualizarReservaAsync(int id, ReservaRequest solicitud)
-    {
-        return await firestore.RunTransactionAsync(async transaccion =>
-        {
-            var referenciaReserva = Reservas.Document(IdDocumento(id));
-            var snapshotReserva = await transaccion.GetSnapshotAsync(referenciaReserva);
-            if (!snapshotReserva.Exists)
-            {
-                return ((Reserva?)null, (string?)null);
-            }
-
-            var reservaAnterior = LeerReserva(snapshotReserva);
-            var ids = reservaAnterior.ProductosIds
-                .Concat(solicitud.ProductosIds)
-                .Distinct()
-                .Order()
-                .ToArray();
-            var habitaciones = await LeerHabitacionesParaTransaccionAsync(transaccion, ids);
-            var error = ValidarReserva(solicitud, habitaciones);
-            if (error is not null)
-            {
-                return ((Reserva?)null, error);
-            }
-
-            var mismosProductosYFechas =
-                reservaAnterior.ProductosIds.Order().SequenceEqual(solicitud.ProductosIds.Order()) &&
-                reservaAnterior.FechaEntrada == solicitud.FechaEntrada &&
-                reservaAnterior.FechaSalida == solicitud.FechaSalida;
-            var nuevaReserva = mismosProductosYFechas
-                ? reservaAnterior with
-                {
-                    NombreContacto = solicitud.NombreContacto.Trim(),
-                    Correo = solicitud.Correo.Trim(),
-                    Huespedes = solicitud.Huespedes
-                }
-                : CrearReserva(id, solicitud, habitaciones.Values) with
-                {
-                    Codigo = reservaAnterior.Codigo,
-                    CreadaUtc = reservaAnterior.CreadaUtc
-                };
-
-            var idsAnteriores = reservaAnterior.ProductosIds.ToHashSet();
-            var idsNuevos = solicitud.ProductosIds.ToHashSet();
-            foreach (var (productoId, (habitacion, reservasActivas)) in habitaciones)
-            {
-                var variacion = (idsNuevos.Contains(productoId) ? 1 : 0) -
-                                (idsAnteriores.Contains(productoId) ? 1 : 0);
-                if (variacion != 0)
-                {
-                    transaccion.Set(
-                        Habitaciones.Document(IdDocumento(productoId)),
-                        CrearDocumentoHabitacion(habitacion, reservasActivas + variacion));
-                }
-            }
-
-            transaccion.Set(referenciaReserva, CrearDocumentoReserva(nuevaReserva));
-            return (nuevaReserva, (string?)null);
-        });
-    }
-
-    public async Task<bool> EliminarReservaAsync(int id)
-    {
-        return await firestore.RunTransactionAsync(async transaccion =>
-        {
-            var referenciaReserva = Reservas.Document(IdDocumento(id));
-            var snapshotReserva = await transaccion.GetSnapshotAsync(referenciaReserva);
-            if (!snapshotReserva.Exists)
-            {
-                return false;
-            }
-
-            var reserva = LeerReserva(snapshotReserva);
-            var habitaciones = await LeerHabitacionesParaTransaccionAsync(transaccion, reserva.ProductosIds);
-            foreach (var (productoId, (habitacion, reservasActivas)) in habitaciones)
-            {
-                transaccion.Set(
-                    Habitaciones.Document(IdDocumento(productoId)),
-                    CrearDocumentoHabitacion(habitacion, Math.Max(0, reservasActivas - 1)));
-            }
-
-            transaccion.Delete(referenciaReserva);
-            return true;
-        });
-    }
-
-    private async Task InicializarSecuenciasAsync()
-    {
-        var snapshotSecuencias = await Secuencias.GetSnapshotAsync();
-        if (snapshotSecuencias.Exists)
-        {
-            return;
+            reservas.Add(LeerReserva(reader));
         }
 
-        var habitaciones = await Habitaciones.GetSnapshotAsync();
-        var siguienteHabitacionId = MaximoId(habitaciones.Documents) + 1;
-        var reservas = await Reservas.GetSnapshotAsync();
-        var siguienteReservaId = MaximoId(reservas.Documents) + 1;
-
-        await firestore.RunTransactionAsync(async transaccion =>
-        {
-            var actual = await transaccion.GetSnapshotAsync(Secuencias);
-            if (!actual.Exists)
-            {
-                transaccion.Set(Secuencias, CrearDocumentoSecuencias(siguienteHabitacionId, siguienteReservaId));
-            }
-        });
+        return reservas;
     }
 
-    private async Task<Dictionary<int, (Producto Producto, int ReservasActivas)>> LeerHabitacionesParaTransaccionAsync(
-        Transaction transaccion,
-        IEnumerable<int> ids)
+    public async Task<Reserva?> ObtenerReservaAsync(int id, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {ReservaColumns} FROM public.reservas WHERE id = @id;",
+            connection);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? LeerReserva(reader) : null;
+    }
+
+    public async Task<Reserva?> ObtenerReservaPropiaAsync(
+        int id,
+        Guid authUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {ReservaColumns} FROM public.reservas WHERE id = @id AND auth_user_id = @auth_user_id;",
+            connection);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("auth_user_id", authUserId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? LeerReserva(reader) : null;
+    }
+
+    public async Task<(Reserva? Reserva, string? Error)> CrearReservaAsync(
+        ReservaRequest solicitud,
+        Guid authUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        var ids = solicitud.ProductosIds.Distinct().Order().ToArray();
+        var habitaciones = await LeerHabitacionesParaTransaccionAsync(connection, transaction, ids, cancellationToken);
+        var error = ValidarReserva(solicitud, habitaciones);
+        if (error is not null)
+        {
+            return (null, error);
+        }
+
+        var id = await ObtenerSiguienteIdAsync(connection, transaction, "reservas", cancellationToken);
+        var reserva = CrearReserva(id, solicitud, habitaciones.Values);
+        foreach (var (productoId, (_, reservasActivas)) in habitaciones)
+        {
+            await ActualizarReservasActivasAsync(
+                connection,
+                transaction,
+                productoId,
+                reservasActivas + 1,
+                cancellationToken);
+        }
+
+        await InsertarReservaAsync(connection, transaction, reserva, authUserId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (reserva, null);
+    }
+
+    public async Task<(Reserva? Reserva, string? Error)> ActualizarReservaAsync(
+        int id,
+        ReservaRequest solicitud,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var referenciaReserva = await ObtenerReservaParaTransaccionAsync(connection, transaction, id, cancellationToken);
+        if (referenciaReserva is null)
+        {
+            return (null, null);
+        }
+
+        var ids = referenciaReserva.ProductosIds
+            .Concat(solicitud.ProductosIds)
+            .Distinct()
+            .Order()
+            .ToArray();
+        var habitaciones = await LeerHabitacionesParaTransaccionAsync(connection, transaction, ids, cancellationToken);
+        var error = ValidarReserva(solicitud, habitaciones);
+        if (error is not null)
+        {
+            return (null, error);
+        }
+
+        var mismosProductosYFechas =
+            referenciaReserva.ProductosIds.Order().SequenceEqual(solicitud.ProductosIds.Order()) &&
+            referenciaReserva.FechaEntrada == solicitud.FechaEntrada &&
+            referenciaReserva.FechaSalida == solicitud.FechaSalida;
+        var nuevaReserva = mismosProductosYFechas
+            ? referenciaReserva with
+            {
+                NombreContacto = solicitud.NombreContacto.Trim(),
+                Correo = solicitud.Correo.Trim(),
+                Huespedes = solicitud.Huespedes
+            }
+            : CrearReserva(id, solicitud, habitaciones.Values) with
+            {
+                Codigo = referenciaReserva.Codigo,
+                CreadaUtc = referenciaReserva.CreadaUtc
+            };
+
+        var idsAnteriores = referenciaReserva.ProductosIds.ToHashSet();
+        var idsNuevos = solicitud.ProductosIds.ToHashSet();
+        foreach (var (productoId, (_, reservasActivas)) in habitaciones)
+        {
+            var variacion = (idsNuevos.Contains(productoId) ? 1 : 0) -
+                            (idsAnteriores.Contains(productoId) ? 1 : 0);
+            if (variacion != 0)
+            {
+                await ActualizarReservasActivasAsync(
+                    connection,
+                    transaction,
+                    productoId,
+                    Math.Max(0, reservasActivas + variacion),
+                    cancellationToken);
+            }
+        }
+
+        await ActualizarReservaEnTransaccionAsync(connection, transaction, nuevaReserva, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (nuevaReserva, null);
+    }
+
+    public async Task<bool> EliminarReservaAsync(int id, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var reserva = await ObtenerReservaParaTransaccionAsync(connection, transaction, id, cancellationToken);
+        if (reserva is null)
+        {
+            return false;
+        }
+
+        var habitaciones = await LeerHabitacionesParaTransaccionAsync(
+            connection,
+            transaction,
+            reserva.ProductosIds.Order().ToArray(),
+            cancellationToken);
+        foreach (var (productoId, (_, reservasActivas)) in habitaciones)
+        {
+            await ActualizarReservasActivasAsync(
+                connection,
+                transaction,
+                productoId,
+                Math.Max(0, reservasActivas - 1),
+                cancellationToken);
+        }
+
+        await using var command = new NpgsqlCommand(
+            "DELETE FROM public.reservas WHERE id = @id;",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("id", id);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    private static async Task<int> ObtenerSiguienteIdAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string tabla,
+        CancellationToken cancellationToken)
+    {
+        var sequenceName = tabla switch
+        {
+            "reservas" => "reservas",
+            _ => throw new ArgumentOutOfRangeException(nameof(tabla), tabla, "Tabla de secuencia no permitida.")
+        };
+        await using var command = new NpgsqlCommand(
+            $"SELECT nextval(pg_get_serial_sequence('public.{sequenceName}', 'id'))::integer;",
+            connection,
+            transaction);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<Dictionary<int, (Producto Producto, int ReservasActivas)>> LeerHabitacionesParaTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int[] ids,
+        CancellationToken cancellationToken)
     {
         var resultado = new Dictionary<int, (Producto, int)>();
-        foreach (var id in ids.Distinct())
+        if (ids.Length == 0)
         {
-            var snapshot = await transaccion.GetSnapshotAsync(Habitaciones.Document(IdDocumento(id)));
-            if (snapshot.Exists)
-            {
-                var datos = snapshot.ToDictionary();
-                resultado[id] = (LeerHabitacion(datos), LeerEnteroOpcional(datos, "reservasActivas"));
-            }
+            return resultado;
+        }
+
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT id, nombre, descripcion, precio_por_noche_centavos, capacidad, metros_cuadrados,
+                   tipo_cama, categoria_id, caracteristicas, imagen_url, destacado, reservas_activas
+            FROM public.habitaciones
+            WHERE id = ANY(@ids)
+            ORDER BY id
+            FOR UPDATE;
+            """,
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("ids", ids);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            resultado[reader.GetInt32(0)] = (LeerHabitacion(reader), reader.GetInt32(11));
         }
 
         return resultado;
     }
 
-    private static string? ValidarReserva(
-        ReservaRequest solicitud,
-        IReadOnlyDictionary<int, (Producto Producto, int ReservasActivas)> habitaciones)
+    private static async Task<Reserva?> ObtenerReservaParaTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int id,
+        CancellationToken cancellationToken)
     {
-        if (solicitud.FechaSalida <= solicitud.FechaEntrada)
-        {
-            return "La fecha de salida debe ser posterior a la fecha de llegada.";
-        }
+        await using var command = new NpgsqlCommand(
+            $"SELECT {ReservaColumns} FROM public.reservas WHERE id = @id FOR UPDATE;",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? LeerReserva(reader) : null;
+    }
 
-        if (solicitud.ProductosIds.Length == 0 ||
-            solicitud.ProductosIds.Any(id => id < 1) ||
-            solicitud.ProductosIds.Distinct().Count() != solicitud.ProductosIds.Length)
-        {
-            return "Selecciona al menos una habitación y no repitas identificadores.";
-        }
+    private static async Task ActualizarReservasActivasAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int productoId,
+        int reservasActivas,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "UPDATE public.habitaciones SET reservas_activas = @reservas_activas WHERE id = @id;",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("reservas_activas", reservasActivas);
+        command.Parameters.AddWithValue("id", productoId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 
-        var seleccionadas = solicitud.ProductosIds
-            .Where(habitaciones.ContainsKey)
-            .Select(id => habitaciones[id].Producto)
-            .ToArray();
-        if (seleccionadas.Length != solicitud.ProductosIds.Length)
-        {
-            return "Una o más habitaciones seleccionadas no existen.";
-        }
+    private static async Task InsertarReservaAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Reserva reserva,
+        Guid authUserId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO public.reservas
+                (id, codigo, nombre_contacto, correo, productos_ids, fecha_entrada, fecha_salida,
+                 huespedes, total_estimado_centavos, creada_utc, detalle_productos, auth_user_id)
+            VALUES
+                (@id, @codigo, @nombre_contacto, @correo, @productos_ids, @fecha_entrada, @fecha_salida,
+                 @huespedes, @total_centavos, @creada_utc, CAST(@detalle_productos AS jsonb), @auth_user_id);
+            """,
+            connection,
+            transaction);
+        AddReservaParameters(command, reserva);
+        command.Parameters.AddWithValue("auth_user_id", authUserId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 
-        if (solicitud.Huespedes > seleccionadas.Sum(producto => producto.Capacidad))
-        {
-            return "La cantidad de huéspedes supera la capacidad de las habitaciones seleccionadas.";
-        }
+    private static async Task ActualizarReservaEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Reserva reserva,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            UPDATE public.reservas
+            SET nombre_contacto = @nombre_contacto,
+                correo = @correo,
+                productos_ids = @productos_ids,
+                fecha_entrada = @fecha_entrada,
+                fecha_salida = @fecha_salida,
+                huespedes = @huespedes,
+                total_estimado_centavos = @total_centavos,
+                detalle_productos = CAST(@detalle_productos AS jsonb)
+            WHERE id = @id;
+            """,
+            connection,
+            transaction);
+        AddReservaParameters(command, reserva);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 
-        return null;
+    private static void AddReservaParameters(NpgsqlCommand command, Reserva reserva)
+    {
+        command.Parameters.AddWithValue("id", reserva.Id);
+        command.Parameters.AddWithValue("codigo", reserva.Codigo);
+        command.Parameters.AddWithValue("nombre_contacto", reserva.NombreContacto);
+        command.Parameters.AddWithValue("correo", reserva.Correo);
+        command.Parameters.AddWithValue("productos_ids", reserva.ProductosIds.ToArray());
+        command.Parameters.AddWithValue("fecha_entrada", reserva.FechaEntrada);
+        command.Parameters.AddWithValue("fecha_salida", reserva.FechaSalida);
+        command.Parameters.AddWithValue("huespedes", reserva.Huespedes);
+        command.Parameters.AddWithValue("total_centavos", ACentavos(reserva.TotalEstimado));
+        command.Parameters.AddWithValue("creada_utc", reserva.CreadaUtc);
+        command.Parameters.AddWithValue("detalle_productos", JsonSerializer.Serialize(reserva.DetalleProductos));
     }
 
     private Reserva CrearReserva(
@@ -462,129 +633,83 @@ public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
             detalles);
     }
 
-    private static Dictionary<string, object> CrearDocumentoHabitacion(Producto producto, int reservasActivas) => new()
+    private static string? ValidarReserva(
+        ReservaRequest solicitud,
+        IReadOnlyDictionary<int, (Producto Producto, int ReservasActivas)> habitaciones)
     {
-        ["id"] = (long)producto.Id,
-        ["nombre"] = producto.Nombre,
-        ["descripcion"] = producto.Descripcion,
-        ["precioPorNocheCentavos"] = ACentavos(producto.PrecioPorNoche),
-        ["capacidad"] = (long)producto.Capacidad,
-        ["metrosCuadrados"] = (long)producto.MetrosCuadrados,
-        ["tipoCama"] = producto.TipoCama,
-        ["categoriaId"] = (long)producto.CategoriaId,
-        ["caracteristicas"] = producto.Caracteristicas.ToArray(),
-        ["imagenUrl"] = producto.ImagenUrl,
-        ["destacado"] = producto.Destacado,
-        ["reservasActivas"] = (long)reservasActivas
-    };
+        if (solicitud.FechaSalida <= solicitud.FechaEntrada)
+        {
+            return "La fecha de salida debe ser posterior a la fecha de llegada.";
+        }
 
-    private static Dictionary<string, object> CrearDocumentoReserva(Reserva reserva) => new()
+        if (solicitud.ProductosIds.Length == 0 ||
+            solicitud.ProductosIds.Any(id => id < 1) ||
+            solicitud.ProductosIds.Distinct().Count() != solicitud.ProductosIds.Length)
+        {
+            return "Selecciona al menos una habitación y no repitas identificadores.";
+        }
+
+        var seleccionadas = solicitud.ProductosIds
+            .Where(habitaciones.ContainsKey)
+            .Select(id => habitaciones[id].Producto)
+            .ToArray();
+        if (seleccionadas.Length != solicitud.ProductosIds.Length)
+        {
+            return "Una o más habitaciones seleccionadas no existen.";
+        }
+
+        if (solicitud.Huespedes > seleccionadas.Sum(producto => producto.Capacidad))
+        {
+            return "La cantidad de huéspedes supera la capacidad de las habitaciones seleccionadas.";
+        }
+
+        return null;
+    }
+
+    private static Producto LeerHabitacion(NpgsqlDataReader reader) => new(
+        reader.GetInt32(0),
+        reader.GetString(1),
+        reader.GetString(2),
+        DesdeCentavos(reader.GetInt64(3)),
+        reader.GetInt32(4),
+        reader.GetInt32(5),
+        reader.GetString(6),
+        reader.GetInt32(7),
+        reader.GetFieldValue<string[]>(8),
+        reader.GetString(9),
+        reader.GetBoolean(10));
+
+    private static Reserva LeerReserva(NpgsqlDataReader reader)
     {
-        ["id"] = (long)reserva.Id,
-        ["codigo"] = reserva.Codigo,
-        ["nombreContacto"] = reserva.NombreContacto,
-        ["correo"] = reserva.Correo,
-        ["productosIds"] = reserva.ProductosIds.Select(id => (long)id).ToArray(),
-        ["fechaEntrada"] = reserva.FechaEntrada.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        ["fechaSalida"] = reserva.FechaSalida.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        ["huespedes"] = (long)reserva.Huespedes,
-        ["totalEstimadoCentavos"] = ACentavos(reserva.TotalEstimado),
-        ["detalleProductosJson"] = JsonSerializer.Serialize(reserva.DetalleProductos),
-        ["creadaUtc"] = Timestamp.FromDateTimeOffset(reserva.CreadaUtc)
-    };
-
-    private static Dictionary<string, object> CrearDocumentoSecuencias(int siguienteHabitacionId, int siguienteReservaId) => new()
-    {
-        ["siguienteHabitacionId"] = (long)siguienteHabitacionId,
-        ["siguienteReservaId"] = (long)siguienteReservaId
-    };
-
-    private static Producto LeerHabitacion(DocumentSnapshot snapshot) => LeerHabitacion(snapshot.ToDictionary());
-
-    private static Producto LeerHabitacion(IDictionary<string, object> datos) => new(
-        LeerEntero(datos, "id"),
-        LeerTexto(datos, "nombre"),
-        LeerTexto(datos, "descripcion"),
-        DesdeCentavos(LeerEntero64(datos, "precioPorNocheCentavos")),
-        LeerEntero(datos, "capacidad"),
-        LeerEntero(datos, "metrosCuadrados"),
-        LeerTexto(datos, "tipoCama"),
-        LeerEntero(datos, "categoriaId"),
-        LeerListaTexto(datos, "caracteristicas"),
-        LeerTexto(datos, "imagenUrl"),
-        LeerBooleano(datos, "destacado"));
-
-    private static Reserva LeerReserva(DocumentSnapshot snapshot)
-    {
-        var datos = snapshot.ToDictionary();
-        var fechaCreacion = (Timestamp)datos["creadaUtc"];
-        var detalles = JsonSerializer.Deserialize<DetalleReserva[]>(LeerTexto(datos, "detalleProductosJson"))
-            ?? throw new InvalidDataException("El detalle de precios guardado en Firestore no es válido.");
+        var detalles = JsonSerializer.Deserialize<DetalleReserva[]>(reader.GetString(10))
+            ?? throw new InvalidDataException("El detalle de precios guardado en PostgreSQL no es válido.");
 
         return new Reserva(
-            LeerEntero(datos, "id"),
-            LeerTexto(datos, "codigo"),
-            LeerTexto(datos, "nombreContacto"),
-            LeerTexto(datos, "correo"),
-            LeerListaEnteros(datos, "productosIds"),
-            DateOnly.ParseExact(LeerTexto(datos, "fechaEntrada"), "yyyy-MM-dd", CultureInfo.InvariantCulture),
-            DateOnly.ParseExact(LeerTexto(datos, "fechaSalida"), "yyyy-MM-dd", CultureInfo.InvariantCulture),
-            LeerEntero(datos, "huespedes"),
-            DesdeCentavos(LeerEntero64(datos, "totalEstimadoCentavos")),
-            fechaCreacion.ToDateTimeOffset(),
+            reader.GetInt32(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            reader.GetFieldValue<int[]>(4),
+            reader.GetFieldValue<DateOnly>(5),
+            reader.GetFieldValue<DateOnly>(6),
+            reader.GetInt32(7),
+            DesdeCentavos(reader.GetInt64(8)),
+            reader.GetFieldValue<DateTimeOffset>(9),
             detalles);
     }
 
-    private static int MaximoId(IEnumerable<DocumentSnapshot> documentos) =>
-        documentos.Select(documento =>
-        {
-            var ultimoSegmento = documento.Reference.Id;
-            return int.TryParse(ultimoSegmento, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
-                ? id
-                : LeerEntero(documento.ToDictionary(), "id");
-        }).DefaultIfEmpty(0).Max();
-
-    private static int LeerEntero(IDictionary<string, object> datos, string campo) =>
-        Convert.ToInt32(datos[campo], CultureInfo.InvariantCulture);
-
-    private static long LeerEntero64(IDictionary<string, object> datos, string campo) =>
-        Convert.ToInt64(datos[campo], CultureInfo.InvariantCulture);
-
-    private static int LeerEnteroOpcional(IDictionary<string, object> datos, string campo) =>
-        datos.TryGetValue(campo, out var valor)
-            ? Convert.ToInt32(valor, CultureInfo.InvariantCulture)
-            : 0;
-
-    private static string LeerTexto(IDictionary<string, object> datos, string campo) =>
-        datos[campo] as string
-        ?? throw new InvalidDataException($"El campo '{campo}' de Firestore no contiene texto.");
-
-    private static bool LeerBooleano(IDictionary<string, object> datos, string campo) =>
-        datos.TryGetValue(campo, out var valor) && Convert.ToBoolean(valor, CultureInfo.InvariantCulture);
-
-    private static IReadOnlyList<string> LeerListaTexto(IDictionary<string, object> datos, string campo)
+    private static void AddProductoParameters(NpgsqlCommand command, Producto producto)
     {
-        if (datos[campo] is not System.Collections.IEnumerable elementos)
-        {
-            throw new InvalidDataException($"El campo '{campo}' de Firestore no contiene una lista.");
-        }
-
-        return elementos.Cast<object>()
-            .Select(elemento => elemento as string
-                ?? throw new InvalidDataException($"La lista '{campo}' contiene un valor que no es texto."))
-            .ToArray();
-    }
-
-    private static IReadOnlyList<int> LeerListaEnteros(IDictionary<string, object> datos, string campo)
-    {
-        if (datos[campo] is not System.Collections.IEnumerable elementos)
-        {
-            throw new InvalidDataException($"El campo '{campo}' de Firestore no contiene una lista.");
-        }
-
-        return elementos.Cast<object>()
-            .Select(elemento => Convert.ToInt32(elemento, CultureInfo.InvariantCulture))
-            .ToArray();
+        command.Parameters.AddWithValue("nombre", producto.Nombre);
+        command.Parameters.AddWithValue("descripcion", producto.Descripcion);
+        command.Parameters.AddWithValue("precio_centavos", ACentavos(producto.PrecioPorNoche));
+        command.Parameters.AddWithValue("capacidad", producto.Capacidad);
+        command.Parameters.AddWithValue("metros_cuadrados", producto.MetrosCuadrados);
+        command.Parameters.AddWithValue("tipo_cama", producto.TipoCama);
+        command.Parameters.AddWithValue("categoria_id", producto.CategoriaId);
+        command.Parameters.AddWithValue("caracteristicas", producto.Caracteristicas.ToArray());
+        command.Parameters.AddWithValue("imagen_url", producto.ImagenUrl);
+        command.Parameters.AddWithValue("destacado", producto.Destacado);
     }
 
     private static long ACentavos(decimal importe) =>
@@ -594,6 +719,4 @@ public sealed class HotelCatalog(FirestoreDb firestore) : IHotelCatalog
 
     private static decimal RedondearMoneda(decimal importe) =>
         decimal.Round(importe, 2, MidpointRounding.AwayFromZero);
-
-    private static string IdDocumento(int id) => id.ToString(CultureInfo.InvariantCulture);
 }
