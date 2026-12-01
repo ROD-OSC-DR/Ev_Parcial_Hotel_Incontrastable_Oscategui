@@ -25,6 +25,7 @@ const elements = {
   globalMessage: document.querySelector("#admin-global-message"),
   dashboard: document.querySelector("#admin-dashboard"),
   sessionLabel: document.querySelector("#admin-session-label"),
+  userName: document.querySelector("#admin-user-name"),
   signOut: document.querySelector("#admin-signout"),
   refresh: document.querySelector("#admin-refresh"),
   roomForm: document.querySelector("#room-form"),
@@ -95,6 +96,11 @@ async function requestApi(route, options = {}) {
 
 function setSession(session) {
   state.session = session;
+  const user = session?.user;
+  const displayName = String(user?.user_metadata?.full_name || "").trim() || user?.email || "Sesión iniciada";
+  elements.userName.textContent = user ? `Hola, ${displayName}` : "";
+  elements.userName.classList.toggle("d-none", !user);
+  elements.userName.title = user?.email || "";
   elements.sessionLabel.textContent = session ? `Sesión: ${session.user.email}` : "";
   elements.signOut.classList.toggle("d-none", !session);
   elements.loginPanel.hidden = Boolean(session);

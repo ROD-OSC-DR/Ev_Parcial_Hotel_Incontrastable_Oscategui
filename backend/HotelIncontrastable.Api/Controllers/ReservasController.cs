@@ -22,6 +22,23 @@ public sealed class ReservasController(IHotelCatalog catalogo) : ControllerBase
         return Ok(reservas.Select(ComoRespuesta).ToArray());
     }
 
+    /// <summary>Lista únicamente las solicitudes vinculadas a la cuenta autenticada.</summary>
+    [Authorize]
+    [HttpGet("propias")]
+    [Produces("application/json")]
+    [ProducesResponseType(typeof(IReadOnlyList<ReservaClienteResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ListarPropias(CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var userId))
+        {
+            return Unauthorized(new { error = "La sesión no contiene una identidad de usuario válida." });
+        }
+
+        var reservas = await catalogo.ObtenerReservasPropiasAsync(userId, cancellationToken);
+        return Ok(reservas.Select(ComoRespuestaCliente).ToArray());
+    }
+
     /// <summary>Obtiene una solicitud por identificador. Requiere rol admin.</summary>
     [Authorize(Policy = "AdminOnly")]
     [HttpGet("{id:int}")]
@@ -159,4 +176,14 @@ public sealed class ReservasController(IHotelCatalog catalogo) : ControllerBase
         reserva.TotalEstimado,
         reserva.CreadaUtc,
         reserva.DetalleProductos);
+
+    private static ReservaClienteResponse ComoRespuestaCliente(Reserva reserva) => new(
+        reserva.Id,
+        reserva.Codigo,
+        reserva.DetalleProductos,
+        reserva.FechaEntrada,
+        reserva.FechaSalida,
+        reserva.Huespedes,
+        reserva.TotalEstimado,
+        reserva.CreadaUtc);
 }

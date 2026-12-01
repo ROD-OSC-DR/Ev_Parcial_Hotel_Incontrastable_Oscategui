@@ -40,6 +40,10 @@ public interface IHotelCatalog
 
     Task<IReadOnlyList<Reserva>> ObtenerReservasAsync(CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Reserva>> ObtenerReservasPropiasAsync(
+        Guid authUserId,
+        CancellationToken cancellationToken = default);
+
     Task<Reserva?> ObtenerReservaAsync(int id, CancellationToken cancellationToken = default);
 
     Task<Reserva?> ObtenerReservaPropiaAsync(

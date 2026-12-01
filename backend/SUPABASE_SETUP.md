@@ -74,7 +74,8 @@ El frontend incluye manifest, icono SVG y service worker para instalación PWA e
 - Los clientes se registran/inician sesión con correo y contraseña mediante Supabase Auth.
 - El acceso del sitio y el panel admin permiten solicitar un enlace de recuperación; el formulario de cambio de contraseña se abre al regresar desde el correo.
 - Para registrar una reserva se exige una sesión válida. La API verifica el JWT y asocia la reserva con `auth_user_id`.
-- Cada cliente autenticado puede consultar solo sus propias solicitudes mediante `GET /api/reservas/propias/{id}`; el listado y el acceso a solicitudes ajenas requieren rol `admin`.
+- Cada cliente autenticado puede consultar solo sus propias solicitudes mediante `GET /api/reservas/propias` o `GET /api/reservas/propias/{id}`. La API obtiene el UUID del token validado y filtra por `auth_user_id`; nunca acepta un identificador de propietario enviado por el navegador. El listado general y las solicitudes ajenas requieren rol `admin`.
+- En el sitio, el acceso autenticado muestra **Mis reservas**; el panel incluye únicamente las solicitudes asociadas a esa sesión.
 - Los usuarios nuevos reciben el rol `customer` automáticamente. Para designar administradores, actualiza el rol en `public.user_roles` desde SQL Editor después del registro; nunca se ofrece como opción al usuario.
 - Para asignar un administrador a una cuenta concreta desde SQL Editor, sustituye el correo por el de esa cuenta:
   ```sql

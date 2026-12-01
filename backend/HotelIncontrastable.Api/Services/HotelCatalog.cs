@@ -295,6 +295,26 @@ public sealed class HotelCatalog(NpgsqlDataSource dataSource) : IHotelCatalog
         return reservas;
     }
 
+    public async Task<IReadOnlyList<Reserva>> ObtenerReservasPropiasAsync(
+        Guid authUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {ReservaColumns} FROM public.reservas " +
+            "WHERE auth_user_id = @auth_user_id ORDER BY creada_utc DESC, id DESC;",
+            connection);
+        command.Parameters.AddWithValue("auth_user_id", authUserId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var reservas = new List<Reserva>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            reservas.Add(LeerReserva(reader));
+        }
+
+        return reservas;
+    }
+
     public async Task<Reserva?> ObtenerReservaAsync(int id, CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

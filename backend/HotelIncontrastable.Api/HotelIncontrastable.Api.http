@@ -21,6 +21,11 @@ GET {{baseUrl}}/api/reservas/propias/1
 Authorization: Bearer {{customerAccessToken}}
 Accept: application/json
 
+### Customer lists only reservations linked to their authenticated account
+GET {{baseUrl}}/api/reservas/propias
+Authorization: Bearer {{customerAccessToken}}
+Accept: application/json
+
 ### Administrator updates one reservation (use existing room IDs and a demo reservation ID)
 PUT {{baseUrl}}/api/reservas/1
 Authorization: Bearer {{adminAccessToken}}

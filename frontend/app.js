@@ -15,6 +15,8 @@ const state = {
   toastTimer: null,
   authSession: null,
   authMode: "signin",
+  authAudience: "customer",
+  myReservationsRequestId: 0,
   pendingBookingStart: false
 };
 
@@ -27,6 +29,10 @@ document.body.insertAdjacentHTML("beforeend", `
       <p id="auth-description">Accede para continuar con tu reserva.</p>
     </div>
     <form id="auth-form" novalidate>
+      <div class="auth-audience-switch" id="auth-audience-switch" role="group" aria-label="Tipo de acceso">
+        <button class="auth-audience-option is-active" type="button" data-auth-audience="customer" aria-pressed="true">Cliente</button>
+        <button class="auth-audience-option" type="button" data-auth-audience="admin" aria-pressed="false">Administración</button>
+      </div>
       <label class="form-label d-none" id="auth-name-field" for="auth-name">Nombre completo
         <input class="form-control" id="auth-name" name="name" autocomplete="name" maxlength="80">
       </label>
@@ -45,6 +51,15 @@ document.body.insertAdjacentHTML("beforeend", `
       <button class="auth-mode-toggle" id="auth-mode-toggle" type="button">¿No tienes cuenta? Regístrate</button>
     </form>
   </dialog>
+  <dialog class="booking-dialog my-reservations-dialog" id="my-reservations-dialog" aria-labelledby="my-reservations-title">
+    <button class="icon-button dialog-close" type="button" data-close-my-reservations aria-label="Cerrar mis reservas">×</button>
+    <div class="booking-heading">
+      <p class="eyebrow">TU CUENTA</p>
+      <h2 id="my-reservations-title">Mis <em>reservas.</em></h2>
+      <p>Solicitudes vinculadas a esta cuenta. Son solicitudes de demostración; no confirman disponibilidad ni pagos.</p>
+    </div>
+    <div id="my-reservations-content" class="my-reservations-content" role="status" aria-live="polite"></div>
+  </dialog>
 `);
 
 const authDialog = document.querySelector("#auth-dialog");
@@ -58,6 +73,7 @@ const authPasswordInput = document.querySelector("#auth-password");
 const authPasswordConfirmInput = document.querySelector("#auth-password-confirm");
 const authForgotPassword = document.querySelector("#auth-forgot-password");
 const authModeToggle = document.querySelector("#auth-mode-toggle");
+const authAudienceSwitch = document.querySelector("#auth-audience-switch");
 const authClient = typeof window.supabase?.createClient === "function" &&
   typeof config.supabaseUrl === "string" &&
   typeof config.supabasePublishableKey === "string" &&
@@ -94,6 +110,8 @@ const elements = {
   bookingForm: document.querySelector("#booking-form"),
   bookingError: document.querySelector("#booking-error"),
   bookingConfirmation: document.querySelector("#booking-confirmation"),
+  myReservationsDialog: document.querySelector("#my-reservations-dialog"),
+  myReservationsContent: document.querySelector("#my-reservations-content"),
   bookingGuests: document.querySelector("#booking-guests"),
   checkIn: document.querySelector("#check-in"),
   checkOut: document.querySelector("#check-out"),
@@ -189,27 +207,34 @@ function setAuthMode(mode) {
   const isRecoveryRequest = mode === "recovery-request";
   const isRecoveryUpdate = mode === "recovery-update";
   const isSignin = mode === "signin";
+  const isAdminSignin = isSignin && state.authAudience === "admin";
   document.querySelector("#auth-title").innerHTML = isSignup
     ? "Crea tu <em>cuenta.</em>"
     : isRecoveryRequest
       ? "Recupera tu <em>cuenta.</em>"
       : isRecoveryUpdate
         ? "Cambia tu <em>contraseña.</em>"
-        : "Inicia <em>sesión.</em>";
+        : isAdminSignin
+          ? "Acceso <em>administrativo.</em>"
+          : "Inicia <em>sesión.</em>";
   document.querySelector("#auth-description").textContent = isSignup
     ? "Regístrate para solicitar y consultar tus reservas."
     : isRecoveryRequest
       ? "Te enviaremos un enlace para restablecerla."
       : isRecoveryUpdate
         ? "Elige una contraseña nueva para tu cuenta."
-        : "Accede para continuar con tu reserva.";
+        : isAdminSignin
+          ? "Inicia sesión con una cuenta autorizada para abrir el panel de gestión."
+          : "Accede para continuar con tu reserva.";
   document.querySelector("#auth-submit").textContent = isSignup
     ? "Crear cuenta"
     : isRecoveryRequest
       ? "Enviar enlace de recuperación"
       : isRecoveryUpdate
         ? "Guardar contraseña nueva"
-        : "Iniciar sesión";
+        : isAdminSignin
+          ? "Ingresar al panel admin"
+          : "Iniciar sesión";
   authModeToggle.textContent = isSignup
     ? "¿Ya tienes cuenta? Inicia sesión"
     : isSignin
@@ -224,10 +249,22 @@ function setAuthMode(mode) {
   authPasswordInput.autocomplete = isSignup || isRecoveryUpdate ? "new-password" : "current-password";
   authPasswordConfirmField.classList.toggle("d-none", !isRecoveryUpdate);
   authPasswordConfirmInput.required = isRecoveryUpdate;
+  authAudienceSwitch.classList.toggle("d-none", !isSignin && !isSignup);
+  for (const option of authAudienceSwitch.querySelectorAll("[data-auth-audience]")) {
+    const isSelected = option.dataset.authAudience === state.authAudience;
+    option.classList.toggle("is-active", isSelected);
+    option.setAttribute("aria-pressed", String(isSelected));
+  }
   authForgotPassword.classList.toggle("d-none", !isSignin);
-  authModeToggle.classList.toggle("d-none", isRecoveryUpdate);
+  authModeToggle.classList.toggle("d-none", isRecoveryUpdate || (isSignin && state.authAudience === "admin"));
   authMessage.classList.add("d-none");
   authMessage.textContent = "";
+}
+
+function setAuthAudience(audience) {
+  if (audience !== "customer" && audience !== "admin") return;
+  state.authAudience = audience;
+  setAuthMode("signin");
 }
 
 function openAuthDialog(mode = "signin") {
@@ -242,10 +279,154 @@ function openAuthDialog(mode = "signin") {
 function renderAuthAction() {
   const button = document.querySelector("[data-auth-action]");
   if (!button) return;
-  const email = state.authSession?.user?.email;
-  button.textContent = email ? "Cerrar sesión" : "Iniciar sesión";
-  button.setAttribute("aria-label", email ? `Cerrar sesión de ${email}` : "Iniciar sesión");
-  button.title = email || "";
+  const user = state.authSession?.user;
+  const email = user?.email || "";
+  const displayName = String(user?.user_metadata?.full_name || "").trim() || email || "Sesión iniciada";
+  let controls = button.closest("[data-auth-controls]");
+  if (!controls) {
+    controls = document.createElement("div");
+    controls.className = "auth-controls";
+    controls.dataset.authControls = "";
+    const identity = document.createElement("span");
+    identity.className = "auth-user-name";
+    identity.dataset.authUser = "";
+    identity.setAttribute("aria-live", "polite");
+    const reservationsButton = document.createElement("button");
+    reservationsButton.type = "button";
+    reservationsButton.className = "btn btn-outline-brand btn-my-reservations";
+    reservationsButton.dataset.openMyReservations = "";
+    reservationsButton.textContent = "Mis reservas";
+    button.before(controls);
+    controls.append(identity, reservationsButton, button);
+  }
+
+  const identity = controls.querySelector("[data-auth-user]");
+  const reservationsButton = controls.querySelector("[data-open-my-reservations]");
+  if (!identity) {
+    identity = document.createElement("span");
+    identity.className = "auth-user-name";
+    identity.dataset.authUser = "";
+    identity.setAttribute("aria-live", "polite");
+    controls.prepend(identity);
+  }
+  identity.textContent = user ? `Hola, ${displayName}` : "";
+  identity.hidden = !user;
+  reservationsButton.hidden = !user;
+  button.textContent = user ? "Cerrar sesión" : "Iniciar sesión";
+  button.setAttribute("aria-label", user ? `Cerrar sesión de ${displayName}` : "Iniciar sesión");
+  button.title = email;
+}
+
+function clearMyReservations() {
+  state.myReservationsRequestId += 1;
+  elements.myReservationsContent.replaceChildren();
+  if (elements.myReservationsDialog.open) elements.myReservationsDialog.close();
+}
+
+function appendReservationMessage(message, className = "my-reservations-message") {
+  const paragraph = document.createElement("p");
+  paragraph.className = className;
+  paragraph.textContent = message;
+  elements.myReservationsContent.replaceChildren(paragraph);
+}
+
+function renderMyReservations(reservations) {
+  elements.myReservationsContent.replaceChildren();
+  if (reservations.length === 0) {
+    appendReservationMessage("Esta cuenta todavía no tiene solicitudes de reserva.");
+    return;
+  }
+
+  for (const reservation of reservations) {
+    const card = document.createElement("article");
+    card.className = "my-reservation-card";
+
+    const heading = document.createElement("div");
+    heading.className = "my-reservation-heading";
+    const title = document.createElement("h3");
+    title.textContent = `Solicitud ${reservation.codigo}`;
+    const status = document.createElement("span");
+    status.className = "my-reservation-status";
+    status.textContent = "Registrada";
+    heading.append(title, status);
+    card.append(heading);
+
+    const rooms = document.createElement("ul");
+    rooms.className = "my-reservation-rooms";
+    for (const detail of reservation.detalleProductos || []) {
+      const room = document.createElement("li");
+      room.textContent = `${detail.nombre} · ${formatPrice(detail.precioAplicadoPorNoche)} por noche`;
+      rooms.append(room);
+    }
+    card.append(rooms);
+
+    const summary = document.createElement("dl");
+    summary.className = "my-reservation-summary";
+    const summaryItems = [
+      ["Entrada", formatReservationDate(reservation.fechaEntrada)],
+      ["Salida", formatReservationDate(reservation.fechaSalida)],
+      ["Huéspedes", String(reservation.huespedes)],
+      ["Total estimado", formatPrice(reservation.totalEstimado)]
+    ];
+    for (const [label, value] of summaryItems) {
+      const item = document.createElement("div");
+      const term = document.createElement("dt");
+      term.textContent = label;
+      const description = document.createElement("dd");
+      description.textContent = value;
+      item.append(term, description);
+      summary.append(item);
+    }
+    card.append(summary);
+
+    const created = document.createElement("p");
+    created.className = "my-reservation-created";
+    created.textContent = `Registrada el ${formatReservationDate(reservation.creadaUtc)}`;
+    card.append(created);
+    elements.myReservationsContent.append(card);
+  }
+}
+
+function formatReservationDate(value) {
+  const date = new Date(value.length === 10 ? `${value}T12:00:00` : value);
+  return new Intl.DateTimeFormat("es-PE", { dateStyle: "medium" }).format(date);
+}
+
+async function loadMyReservations() {
+  const sessionUserId = state.authSession?.user?.id;
+  if (!sessionUserId) {
+    openAuthDialog("signin");
+    return;
+  }
+
+  const requestId = ++state.myReservationsRequestId;
+  appendReservationMessage("Cargando tus solicitudes…");
+  if (!elements.myReservationsDialog.open) elements.myReservationsDialog.showModal();
+
+  try {
+    const reservations = await requestJson("/api/reservas/propias", { requiresAuth: true });
+    if (requestId !== state.myReservationsRequestId ||
+        sessionUserId !== state.authSession?.user?.id) {
+      return;
+    }
+    if (!Array.isArray(reservations)) {
+      throw new Error("La API devolvió una lista de reservas con formato no válido.");
+    }
+    renderMyReservations(reservations);
+  } catch (error) {
+    if (requestId !== state.myReservationsRequestId ||
+        sessionUserId !== state.authSession?.user?.id) {
+      return;
+    }
+    elements.myReservationsContent.replaceChildren();
+    appendReservationMessage(`No se pudieron cargar tus reservas: ${error.message}`, "my-reservations-error");
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn btn-outline-brand";
+    retry.dataset.openMyReservations = "";
+    retry.textContent = "Reintentar";
+    elements.myReservationsContent.append(retry);
+  }
 }
 
 function updateBookingIdentity() {
@@ -269,7 +450,9 @@ async function initializeAuth() {
   const recoveryErrorCode = hashParams.get("error_code") || queryParams.get("error_code");
 
   authClient.auth.onAuthStateChange((event, session) => {
+    const previousUserId = state.authSession?.user?.id;
     state.authSession = session;
+    if (previousUserId !== session?.user?.id) clearMyReservations();
     renderAuthAction();
     updateBookingIdentity();
     if (event === "PASSWORD_RECOVERY") {
@@ -879,6 +1062,11 @@ async function submitAuth(event) {
       renderAuthAction();
       updateBookingIdentity();
       authDialog.close();
+      if (state.authAudience === "admin") {
+        state.pendingBookingStart = false;
+        window.location.assign("./admin.html");
+        return;
+      }
       if (state.pendingBookingStart) {
         state.pendingBookingStart = false;
         prepareBookingForm();
@@ -917,6 +1105,7 @@ document.addEventListener("click", async (event) => {
       if (error) showToast(`No se pudo cerrar la sesión: ${error.message}`);
       else {
         state.authSession = null;
+        clearMyReservations();
         renderAuthAction();
         showToast("Sesión cerrada.");
       }
@@ -931,6 +1120,17 @@ document.addEventListener("click", async (event) => {
 
   if (event.target.matches("#auth-forgot-password")) {
     setAuthMode("recovery-request");
+    return;
+  }
+
+  if (event.target.closest("[data-open-my-reservations]")) {
+    await loadMyReservations();
+    return;
+  }
+
+  const audienceButton = event.target.closest("[data-auth-audience]");
+  if (audienceButton) {
+    setAuthAudience(audienceButton.dataset.authAudience);
     return;
   }
 
@@ -993,6 +1193,7 @@ document.addEventListener("click", async (event) => {
   if (event.target.closest("[data-close-detail]")) elements.detailDialog.close();
   if (event.target.closest("[data-close-booking]")) elements.bookingDialog.close();
   if (event.target.closest("[data-close-auth]")) authDialog.close();
+  if (event.target.closest("[data-close-my-reservations]")) elements.myReservationsDialog.close();
   if (event.target.matches("#start-booking")) prepareBookingForm();
 
   if (event.target.closest(".nav-link")) closeMobileNavigation();
