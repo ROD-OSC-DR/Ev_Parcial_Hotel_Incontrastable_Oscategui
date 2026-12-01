@@ -56,6 +56,7 @@ Como el proyecto actual ya contiene datos de demostración y pruebas de login/re
 3. Guarda los valores y crea un nuevo deployment. Si usas un dominio propio, asígnalo a Production en Vercel.
 4. Regresa a Render y asegúrate de que `FRONTEND_ORIGINS` incluya el dominio final HTTPS de Vercel y, si corresponde, el dominio propio. Redepliega la API para aplicar el cambio.
 5. En Supabase, abre **Authentication → URL Configuration**: establece `https://evparcialhotelincontrastableoscateg-six.vercel.app` como **Site URL** y añade `https://evparcialhotelincontrastableoscateg-six.vercel.app/**` a **Redirect URLs**. Conserva los redirects locales solo si aún los necesitas.
+6. Para recuperar una contraseña, el usuario solicita el enlace desde **¿Olvidaste tu contraseña?** en el acceso del sitio o del panel admin. Supabase devuelve al origen configurado; la aplicación abre el formulario para establecer la contraseña nueva. Solicita el enlace desde el dominio de producción y úsalo una sola vez antes de que expire.
 
 El frontend incluye manifest, icono SVG y service worker para instalación PWA en navegadores compatibles. Debe servirse por HTTPS (localhost también se considera seguro durante desarrollo). El service worker almacena solo la estructura estática; no almacena respuestas de la API ni habilita reservas/login sin conexión.
 
@@ -71,6 +72,7 @@ El frontend incluye manifest, icono SVG y service worker para instalación PWA e
 ## Alcance del login implementado
 
 - Los clientes se registran/inician sesión con correo y contraseña mediante Supabase Auth.
+- El acceso del sitio y el panel admin permiten solicitar un enlace de recuperación; el formulario de cambio de contraseña se abre al regresar desde el correo.
 - Para registrar una reserva se exige una sesión válida. La API verifica el JWT y asocia la reserva con `auth_user_id`.
 - Cada cliente autenticado puede consultar solo sus propias solicitudes mediante `GET /api/reservas/propias/{id}`; el listado y el acceso a solicitudes ajenas requieren rol `admin`.
 - Los usuarios nuevos reciben el rol `customer` automáticamente. Para designar administradores, actualiza el rol en `public.user_roles` desde SQL Editor después del registro; nunca se ofrece como opción al usuario.

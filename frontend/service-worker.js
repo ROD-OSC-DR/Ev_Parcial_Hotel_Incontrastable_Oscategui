@@ -1,4 +1,4 @@
-const CACHE_NAME = "hotel-incontrastable-shell-v1";
+const CACHE_NAME = "hotel-incontrastable-shell-v2";
 const APP_SHELL = [
   "/index.html",
   "/habitaciones.html",

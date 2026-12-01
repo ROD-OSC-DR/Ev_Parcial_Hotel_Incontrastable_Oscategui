@@ -20,6 +20,7 @@ const elements = {
   loginForm: document.querySelector("#admin-login-form"),
   loginMessage: document.querySelector("#admin-login-message"),
   loginSubmit: document.querySelector("#admin-login-submit"),
+  forgotPassword: document.querySelector("#admin-forgot-password"),
   accessMessage: document.querySelector("#admin-access-message"),
   globalMessage: document.querySelector("#admin-global-message"),
   dashboard: document.querySelector("#admin-dashboard"),
@@ -311,6 +312,30 @@ elements.loginForm.addEventListener("submit", async event => {
     displayError(error, elements.loginMessage);
   } finally {
     elements.loginSubmit.disabled = false;
+  }
+});
+
+elements.forgotPassword.addEventListener("click", async () => {
+  hideMessage(elements.loginMessage);
+  if (!adminClient) {
+    showMessage(elements.loginMessage, "Configura SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY en frontend/config.js.");
+    return;
+  }
+
+  const emailInput = elements.loginForm.elements.email;
+  if (!emailInput.reportValidity()) return;
+
+  elements.forgotPassword.disabled = true;
+  try {
+    const { error } = await adminClient.auth.resetPasswordForEmail(emailInput.value.trim(), {
+      redirectTo: window.location.origin
+    });
+    if (error) throw new Error(error.message);
+    showMessage(elements.loginMessage, "Si existe una cuenta con ese correo, recibirás un enlace para restablecer la contraseña.");
+  } catch (error) {
+    displayError(error, elements.loginMessage);
+  } finally {
+    elements.forgotPassword.disabled = false;
   }
 });
 

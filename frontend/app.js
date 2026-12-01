@@ -30,14 +30,18 @@ document.body.insertAdjacentHTML("beforeend", `
       <label class="form-label d-none" id="auth-name-field" for="auth-name">Nombre completo
         <input class="form-control" id="auth-name" name="name" autocomplete="name" maxlength="80">
       </label>
-      <label class="form-label" for="auth-email">Correo electrónico
+      <label class="form-label" id="auth-email-field" for="auth-email">Correo electrónico
         <input class="form-control" id="auth-email" name="email" type="email" autocomplete="email" required maxlength="120">
       </label>
-      <label class="form-label" for="auth-password">Contraseña
+      <label class="form-label" id="auth-password-field" for="auth-password">Contraseña
         <input class="form-control" id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="72">
+      </label>
+      <label class="form-label d-none" id="auth-password-confirm-field" for="auth-password-confirm">Confirma la nueva contraseña
+        <input class="form-control" id="auth-password-confirm" name="passwordConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="72">
       </label>
       <p class="form-message d-none" id="auth-message" role="status" aria-live="polite"></p>
       <button class="btn btn-primary-brand w-100" id="auth-submit" type="submit">Iniciar sesión</button>
+      <button class="auth-mode-toggle" id="auth-forgot-password" type="button">¿Olvidaste tu contraseña?</button>
       <button class="auth-mode-toggle" id="auth-mode-toggle" type="button">¿No tienes cuenta? Regístrate</button>
     </form>
   </dialog>
@@ -47,6 +51,13 @@ const authDialog = document.querySelector("#auth-dialog");
 const authForm = document.querySelector("#auth-form");
 const authMessage = document.querySelector("#auth-message");
 const authNameField = document.querySelector("#auth-name-field");
+const authEmailField = document.querySelector("#auth-email-field");
+const authPasswordField = document.querySelector("#auth-password-field");
+const authPasswordConfirmField = document.querySelector("#auth-password-confirm-field");
+const authPasswordInput = document.querySelector("#auth-password");
+const authPasswordConfirmInput = document.querySelector("#auth-password-confirm");
+const authForgotPassword = document.querySelector("#auth-forgot-password");
+const authModeToggle = document.querySelector("#auth-mode-toggle");
 const authClient = typeof window.supabase?.createClient === "function" &&
   typeof config.supabaseUrl === "string" &&
   typeof config.supabasePublishableKey === "string" &&
@@ -175,19 +186,46 @@ async function requestJson(path, options = {}) {
 function setAuthMode(mode) {
   state.authMode = mode;
   const isSignup = mode === "signup";
+  const isRecoveryRequest = mode === "recovery-request";
+  const isRecoveryUpdate = mode === "recovery-update";
+  const isSignin = mode === "signin";
   document.querySelector("#auth-title").innerHTML = isSignup
     ? "Crea tu <em>cuenta.</em>"
-    : "Inicia <em>sesión.</em>";
+    : isRecoveryRequest
+      ? "Recupera tu <em>cuenta.</em>"
+      : isRecoveryUpdate
+        ? "Cambia tu <em>contraseña.</em>"
+        : "Inicia <em>sesión.</em>";
   document.querySelector("#auth-description").textContent = isSignup
     ? "Regístrate para solicitar y consultar tus reservas."
-    : "Accede para continuar con tu reserva.";
-  document.querySelector("#auth-submit").textContent = isSignup ? "Crear cuenta" : "Iniciar sesión";
-  document.querySelector("#auth-mode-toggle").textContent = isSignup
+    : isRecoveryRequest
+      ? "Te enviaremos un enlace para restablecerla."
+      : isRecoveryUpdate
+        ? "Elige una contraseña nueva para tu cuenta."
+        : "Accede para continuar con tu reserva.";
+  document.querySelector("#auth-submit").textContent = isSignup
+    ? "Crear cuenta"
+    : isRecoveryRequest
+      ? "Enviar enlace de recuperación"
+      : isRecoveryUpdate
+        ? "Guardar contraseña nueva"
+        : "Iniciar sesión";
+  authModeToggle.textContent = isSignup
     ? "¿Ya tienes cuenta? Inicia sesión"
-    : "¿No tienes cuenta? Regístrate";
+    : isSignin
+      ? "¿No tienes cuenta? Regístrate"
+      : "Volver al inicio de sesión";
   authNameField.classList.toggle("d-none", !isSignup);
   authNameField.querySelector("input").required = isSignup;
-  document.querySelector("#auth-password").autocomplete = isSignup ? "new-password" : "current-password";
+  authEmailField.classList.toggle("d-none", isRecoveryUpdate);
+  authEmailField.querySelector("input").required = !isRecoveryUpdate;
+  authPasswordField.classList.toggle("d-none", isRecoveryRequest);
+  authPasswordInput.required = !isRecoveryRequest;
+  authPasswordInput.autocomplete = isSignup || isRecoveryUpdate ? "new-password" : "current-password";
+  authPasswordConfirmField.classList.toggle("d-none", !isRecoveryUpdate);
+  authPasswordConfirmInput.required = isRecoveryUpdate;
+  authForgotPassword.classList.toggle("d-none", !isSignin);
+  authModeToggle.classList.toggle("d-none", isRecoveryUpdate);
   authMessage.classList.add("d-none");
   authMessage.textContent = "";
 }
@@ -226,16 +264,35 @@ async function initializeAuth() {
   renderAuthAction();
   if (!authClient) return;
 
-  authClient.auth.onAuthStateChange((_event, session) => {
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  const queryParams = new URLSearchParams(window.location.search);
+  const recoveryErrorCode = hashParams.get("error_code") || queryParams.get("error_code");
+
+  authClient.auth.onAuthStateChange((event, session) => {
     state.authSession = session;
     renderAuthAction();
     updateBookingIdentity();
+    if (event === "PASSWORD_RECOVERY") {
+      setAuthMode("recovery-update");
+      if (!authDialog.open) authDialog.showModal();
+      authPasswordInput.focus();
+    }
   });
 
   const { data, error } = await authClient.auth.getSession();
   if (error) throw new Error(`No se pudo recuperar la sesión: ${error.message}`);
   state.authSession = data.session;
   renderAuthAction();
+
+  if (recoveryErrorCode) {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    setAuthMode("signin");
+    authMessage.textContent = recoveryErrorCode === "otp_expired"
+      ? "El enlace de recuperación venció o ya se utilizó. Solicita uno nuevo."
+      : "No se pudo validar el enlace. Solicita uno nuevo e inténtalo otra vez.";
+    authMessage.classList.remove("d-none");
+    if (!authDialog.open) authDialog.showModal();
+  }
 }
 
 function getRoomOffers(productId) {
@@ -774,10 +831,37 @@ async function submitAuth(event) {
   const formData = new FormData(authForm);
   const email = String(formData.get("email") || "").trim();
   const password = String(formData.get("password") || "");
+  const passwordConfirm = String(formData.get("passwordConfirm") || "");
+  if (state.authMode === "recovery-update" && password !== passwordConfirm) {
+    authMessage.textContent = "Las contraseñas no coinciden.";
+    authMessage.classList.remove("d-none");
+    return;
+  }
+
   const submitButton = document.querySelector("#auth-submit");
   submitButton.disabled = true;
 
   try {
+    if (state.authMode === "recovery-request") {
+      const { error } = await authClient.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin
+      });
+      if (error) throw new Error(error.message);
+      authMessage.textContent = "Si existe una cuenta con ese correo, recibirás un enlace para restablecer la contraseña.";
+      authMessage.classList.remove("d-none");
+      return;
+    }
+
+    if (state.authMode === "recovery-update") {
+      const { error } = await authClient.auth.updateUser({ password });
+      if (error) throw new Error(error.message);
+      authDialog.close();
+      authForm.reset();
+      setAuthMode("signin");
+      showToast("Contraseña actualizada correctamente.");
+      return;
+    }
+
     const result = state.authMode === "signup"
       ? await authClient.auth.signUp({
         email,
@@ -842,6 +926,11 @@ document.addEventListener("click", async (event) => {
 
   if (event.target.matches("#auth-mode-toggle")) {
     setAuthMode(state.authMode === "signin" ? "signup" : "signin");
+    return;
+  }
+
+  if (event.target.matches("#auth-forgot-password")) {
+    setAuthMode("recovery-request");
     return;
   }
 
