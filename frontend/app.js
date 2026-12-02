@@ -1261,9 +1261,71 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeCart();
 });
 
+function initializeRoomRoulette() {
+  const roulette = document.querySelector("[data-room-roulette]");
+  if (!roulette) return;
+
+  const slides = [...roulette.querySelectorAll("[data-roulette-slide]")];
+  const dots = [...roulette.querySelectorAll("[data-roulette-dot]")];
+  const current = roulette.querySelector("[data-roulette-current]");
+  const previousButton = roulette.querySelector("[data-roulette-prev]");
+  const nextButton = roulette.querySelector("[data-roulette-next]");
+  let activeIndex = 0;
+  let rotationTimer;
+
+  function showSlide(index) {
+    activeIndex = (index + slides.length) % slides.length;
+    slides.forEach((slide, slideIndex) => {
+      const isActive = slideIndex === activeIndex;
+      slide.classList.toggle("is-active", isActive);
+      slide.setAttribute("aria-hidden", String(!isActive));
+    });
+    dots.forEach((dot, dotIndex) => {
+      const isActive = dotIndex === activeIndex;
+      dot.classList.toggle("is-active", isActive);
+      dot.setAttribute("aria-selected", String(isActive));
+    });
+    if (current) current.textContent = String(activeIndex + 1).padStart(2, "0");
+  }
+
+  function startRotation() {
+    window.clearInterval(rotationTimer);
+    rotationTimer = window.setInterval(() => showSlide(activeIndex + 1), 5000);
+  }
+
+  function selectSlide(index) {
+    showSlide(index);
+    startRotation();
+  }
+
+  previousButton?.addEventListener("click", () => selectSlide(activeIndex - 1));
+  nextButton?.addEventListener("click", () => selectSlide(activeIndex + 1));
+  dots.forEach((dot, index) => dot.addEventListener("click", () => selectSlide(index)));
+  roulette.addEventListener("mouseenter", () => window.clearInterval(rotationTimer));
+  roulette.addEventListener("mouseleave", startRotation);
+  roulette.addEventListener("focusin", () => window.clearInterval(rotationTimer));
+  roulette.addEventListener("focusout", (event) => {
+    if (!roulette.contains(event.relatedTarget)) startRotation();
+  });
+  roulette.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      selectSlide(activeIndex - 1);
+    }
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      selectSlide(activeIndex + 1);
+    }
+  });
+
+  showSlide(0);
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) startRotation();
+}
+
 async function startApplication() {
   restoreCart();
   renderCart();
+  initializeRoomRoulette();
   await initializeAuth();
   const requests = [loadSupportingResources()];
   if (elements.roomGrid) requests.push(loadProducts());
